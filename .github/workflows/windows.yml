@@ -1,4 +1,5 @@
 name: Установщик для Windows
+# Постоянная ссылка: .../releases/download/windows/MiniBrowser-Setup.exe
 
 on:
   push:
