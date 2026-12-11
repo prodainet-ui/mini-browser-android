@@ -292,8 +292,9 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 
 /* ─── Стеклянный интерфейс (Windows 11): сквозь прозрачные панели видно размытие Acrylic ─── */
 :root {
-  --glass-bar: rgba(255, 255, 255, .58);
-  --glass-field: rgba(255, 255, 255, .62);
+  --ga: .58;  /* непрозрачность панели, выбирается в меню «Прозрачность стекла» */
+  --glass-bar: rgba(255, 255, 255, var(--ga));
+  --glass-field: rgba(255, 255, 255, calc(var(--ga) + .04));
   --glass-field-focus: rgba(255, 255, 255, .92);
   --glass-hover: rgba(255, 255, 255, .38);
   --glass-edge: rgba(255, 255, 255, .7);
@@ -301,8 +302,8 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --glass-bar: rgba(48, 49, 54, .55);
-    --glass-field: rgba(20, 21, 24, .45);
+    --glass-bar: rgba(48, 49, 54, var(--ga));
+    --glass-field: rgba(20, 21, 24, calc(var(--ga) - .1));
     --glass-field-focus: rgba(20, 21, 24, .82);
     --glass-hover: rgba(255, 255, 255, .07);
     --glass-edge: rgba(255, 255, 255, .09);

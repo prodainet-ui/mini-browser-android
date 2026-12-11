@@ -365,8 +365,9 @@ main {
 
 /* ─── Стекло: поиск, плитки, факт дня и карточки — полупрозрачные, с размытием фона ─── */
 :root {
-  --frost: rgba(255, 255, 255, .16);
-  --frost-strong: rgba(255, 255, 255, .26);
+  --k: .35;   /* плотность стекла: 0 — почти прозрачное, 1 — плотное; меняется ползунком */
+  --frost: rgba(255, 255, 255, calc(.03 + .38 * var(--k)));
+  --frost-strong: rgba(255, 255, 255, calc(.1 + .42 * var(--k)));
   --frost-edge: rgba(255, 255, 255, .34);
   --frost-shine: inset 0 1px 0 rgba(255, 255, 255, .35);
   --frost-blur: blur(22px) saturate(160%);
@@ -397,14 +398,20 @@ main {
 .tile.add .ico { border-style: dashed; }
 
 #fact {
-  background: rgba(255, 255, 255, .09);
+  background: rgba(255, 255, 255, calc(.02 + .2 * var(--k)));
   border: 1px solid rgba(255, 255, 255, .18);
   box-shadow: var(--frost-shine);
 }
-#fact:hover { background: rgba(255, 255, 255, .16); }
+#fact:hover { background: rgba(255, 255, 255, calc(.08 + .2 * var(--k))); }
 
 .card {
-  background: rgba(255, 255, 255, .11);
+  background: rgba(255, 255, 255, calc(.02 + .26 * var(--k)));
   border: 1px solid rgba(255, 255, 255, .24);
   box-shadow: 0 12px 36px -14px rgba(0, 0, 0, .4), var(--frost-shine);
 }
+
+/* Ползунок прозрачности в панели «Оформление» */
+.slider { display: block; margin-top: 14px; font-size: 13px; }
+.slider span { display: flex; justify-content: space-between; margin-bottom: 6px; }
+.slider output { color: var(--muted); font-variant-numeric: tabular-nums; }
+.slider input { width: 100%; accent-color: #8ab4f8; }

@@ -101,7 +101,7 @@ function savedBoundsAreVisible(b) {
 function start() {
   Menu.setApplicationMenu(null);
   bookmarks = readJson('bookmarks.json', []);
-  settings = { theme: 'system', glass: true, ...readJson('settings.json', {}) };
+  settings = { theme: 'system', glass: true, glassAlpha: 0.58, ...readJson('settings.json', {}) };
   nativeTheme.themeSource = ['light', 'dark'].includes(settings.theme) ? settings.theme : 'system';
   nativeTheme.on('updated', applyThemeColors);
   history = readJson('history.json', []);
@@ -126,7 +126,7 @@ function start() {
   win.contentView.addChildView(chrome);
   applyGlass();
   chrome.webContents.loadFile(path.join(__dirname, 'ui', 'index.html'));
-  chrome.webContents.on('did-finish-load', () => { chromeSend('glass', glassOn()); chromeSend('bookmarks', bookmarks); sendState(); });
+  chrome.webContents.on('did-finish-load', () => { chromeSend('glass', glassOn(), settings.glassAlpha); chromeSend('bookmarks', bookmarks); sendState(); });
   chrome.webContents.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
 
   for (const ev of ['resize', 'maximize', 'unmaximize', 'restore', 'enter-full-screen'])
@@ -410,7 +410,13 @@ function applyGlass() {
   try { if (GLASS_SUPPORTED) win.setBackgroundMaterial(on ? 'acrylic' : 'none'); } catch { /* нет поддержки */ }
   win.setBackgroundColor(on ? '#00000000' : pageBackground());
   chrome.setBackgroundColor(on ? '#00000000' : pageBackground());
-  chromeSend('glass', on);
+  chromeSend('glass', on, settings.glassAlpha);
+}
+
+function setGlassAlpha(alpha) {
+  settings.glassAlpha = alpha;
+  writeJson('settings.json', settings);
+  chromeSend('glass', glassOn(), alpha);
 }
 
 function toggleGlass() {
@@ -657,6 +663,11 @@ function mainMenuTemplate() {
     {
       label: GLASS_SUPPORTED ? 'Стеклянный интерфейс' : 'Стеклянный интерфейс (нужна Windows 11)',
       type: 'checkbox', checked: glassOn(), enabled: GLASS_SUPPORTED, click: toggleGlass,
+    },
+    {
+      label: 'Прозрачность стекла', enabled: glassOn(), submenu: [
+        [0.85, 'Почти матовое'], [0.58, 'Обычная'], [0.38, 'Прозрачное'], [0.2, 'Максимальная прозрачность'],
+      ].map(([a, label]) => ({ label, type: 'radio', checked: Math.abs((settings.glassAlpha ?? 0.58) - a) < 0.01, click: () => setGlassAlpha(a) })),
     },
     { type: 'separator' },
     { label: 'Очистить данные браузера…', click: clearBrowsingData },

@@ -432,6 +432,19 @@ $('photo').addEventListener('change', e => {
 
 // ───────────────────────────── Запуск ─────────────────────────────
 
+// Прозрачность стекла: 0% — плотное, 100% — почти прозрачное
+function applyGlassOpacity(percent) {
+  const v = Math.min(100, Math.max(0, Number(percent)));
+  document.documentElement.style.setProperty('--k', String(Math.round((1 - v / 100) * 100) / 100));
+  $('glass-range').value = v;
+  $('glass-value').textContent = v + '%';
+}
+$('glass-range').addEventListener('input', e => {
+  applyGlassOpacity(e.target.value);
+  store.set('glassOpacity', Number(e.target.value));
+});
+applyGlassOpacity(store.get('glassOpacity', 65));
+
 applyTheme();
 renderThemePicker();
 tickClock();

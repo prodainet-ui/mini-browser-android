@@ -40,7 +40,10 @@ let renamingIndex = null;
 // ───────────────────────────── Состояние от главного процесса ─────────────────────────────
 
 api.on('state', s => { state = s; render(); });
-api.on('glass', on => document.body.classList.toggle('glass', !!on));
+api.on('glass', (on, alpha) => {
+  document.body.classList.toggle('glass', !!on);
+  if (typeof alpha === 'number') document.documentElement.style.setProperty('--ga', String(alpha));
+});
 api.on('bookmarks', list => { bookmarks = list || []; renamingIndex = null; renderBookmarks(); });
 api.on('focus-address', () => { dirty = false; address.focus(); address.select(); });
 api.on('find-open', () => {
