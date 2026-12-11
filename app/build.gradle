@@ -16,13 +16,15 @@ android {
         versionName "1.0.${buildNumber}"
     }
 
-    // Постоянный ключ подписи: новые версии ставятся поверх старых без удаления.
+    // Ключ подписи лежит в репозитории зашифрованным. Пароль к нему — только в секрете
+    // GitHub ANDROID_KEYSTORE_PASSWORD, поэтому подписать APK этим ключом может лишь сборка в этом репозитории.
+    def keystorePassword = System.getenv('ANDROID_KEYSTORE_PASSWORD')
     signingConfigs {
         release {
             storeFile file('release.jks')
-            storePassword 'minibrowser'
+            storePassword keystorePassword
             keyAlias 'minibrowser'
-            keyPassword 'minibrowser'
+            keyPassword keystorePassword
         }
     }
 

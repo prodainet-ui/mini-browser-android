@@ -25,7 +25,14 @@ jobs:
           gradle-version: '8.7'
 
       - name: Сборка
-        run: gradle assembleRelease --no-daemon --stacktrace
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "::error::Не найден секрет ANDROID_KEYSTORE_PASSWORD. Добавьте его: Settings → Secrets and variables → Actions → New repository secret."
+            exit 1
+          fi
+          gradle assembleRelease --no-daemon --stacktrace
 
       - name: Подготовка файла
         run: cp app/build/outputs/apk/release/app-release.apk MiniBrowser.apk
@@ -38,5 +45,6 @@ jobs:
           body: |
             Скачайте **MiniBrowser.apk** на телефон и откройте файл, чтобы установить.
             Новая версия ставится поверх старой — вкладки и закладки сохранятся.
+            Начиная с этой версии приложение подписано новым ключом: если стоит версия 1.0.6 или старше, удалите её один раз перед установкой.
           files: MiniBrowser.apk
           make_latest: true
