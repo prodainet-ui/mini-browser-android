@@ -35,16 +35,16 @@ jobs:
           gradle assembleRelease --no-daemon --stacktrace
 
       - name: Подготовка файла
-        run: cp app/build/outputs/apk/release/app-release.apk MiniBrowser.apk
+        run: cp app/build/outputs/apk/release/app-release.apk Glassbrowser.apk
 
       - name: Публикация в Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: Мой браузер 1.0.${{ github.run_number }}
+          name: Glassbrowser 1.0.${{ github.run_number }}
           body: |
-            Скачайте **MiniBrowser.apk** на телефон и откройте файл, чтобы установить.
+            Скачайте **Glassbrowser.apk** на телефон и откройте файл, чтобы установить.
             Новая версия ставится поверх старой — вкладки и закладки сохранятся.
             Начиная с этой версии приложение подписано новым ключом: если стоит версия 1.0.6 или старше, удалите её один раз перед установкой.
-          files: MiniBrowser.apk
+          files: Glassbrowser.apk
           make_latest: true

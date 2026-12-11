@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const { pathToFileURL } = require('url');
 
-const APP_NAME = 'Мой браузер';
+const APP_NAME = 'Glassbrowser';
 // Системное размытие Acrylic есть только в Windows 11 22H2 (сборка 22621) и новее.
 const GLASS_SUPPORTED = process.platform === 'win32' && Number(os.release().split('.')[2] || 0) >= 22621;
 const START_URL = pathToFileURL(path.join(__dirname, 'ui', 'start.html')).href;

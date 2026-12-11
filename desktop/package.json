@@ -1,8 +1,8 @@
 {
   "name": "minibrowser",
   "productName": "MiniBrowser",
-  "version": "1.4.0",
-  "description": "Мой браузер",
+  "version": "1.5.0",
+  "description": "Glassbrowser",
   "main": "main.js",
   "author": "Marzhan",
   "license": "MIT",
@@ -24,7 +24,7 @@
     "win": {
       "target": "nsis",
       "icon": "build/icon.ico",
-      "executableName": "MiniBrowser",
+      "executableName": "Glassbrowser",
       "signAndEditExecutable": true
     },
     "nsis": {
@@ -34,14 +34,14 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": "always",
       "createStartMenuShortcut": true,
-      "shortcutName": "Мой браузер",
-      "uninstallDisplayName": "Мой браузер",
+      "shortcutName": "Glassbrowser",
+      "uninstallDisplayName": "Glassbrowser",
       "installerLanguages": ["ru_RU"],
       "language": "1049",
       "multiLanguageInstaller": false,
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false,
-      "artifactName": "MiniBrowser-Setup.exe"
+      "artifactName": "Glassbrowser-Setup.exe"
     }
   }
 }

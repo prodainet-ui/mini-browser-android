@@ -1,5 +1,5 @@
 name: Установщик для Windows
-# Постоянная ссылка: .../releases/download/windows/MiniBrowser-Setup.exe
+# Постоянная ссылка: .../releases/download/windows/Glassbrowser-Setup.exe
 
 on:
   push:
@@ -40,22 +40,22 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: windows-v${{ steps.v.outputs.version }}-${{ github.run_number }}
-          name: Мой браузер для Windows ${{ steps.v.outputs.version }}
+          name: Glassbrowser для Windows ${{ steps.v.outputs.version }}
           body: |
-            Скачайте **MiniBrowser-Setup.exe** и запустите его.
+            Скачайте **Glassbrowser-Setup.exe** и запустите его.
             Если Windows покажет «Windows защитила ваш компьютер», нажмите «Подробнее» → «Выполнить в любом случае».
-          files: desktop/dist/MiniBrowser-Setup.exe
+          files: desktop/dist/Glassbrowser-Setup.exe
           make_latest: false
 
-      # Постоянная ссылка на свежий установщик: .../releases/download/windows/MiniBrowser-Setup.exe
+      # Постоянная ссылка на свежий установщик: .../releases/download/windows/Glassbrowser-Setup.exe
       - name: Обновление постоянной ссылки
         uses: softprops/action-gh-release@v2
         with:
           tag_name: windows
-          name: Мой браузер для Windows — последняя версия
+          name: Glassbrowser для Windows — последняя версия
           body: |
             Здесь всегда лежит самый свежий установщик.
-            Скачайте **MiniBrowser-Setup.exe** и запустите его. Если Windows покажет «Windows защитила ваш компьютер», нажмите «Подробнее» → «Выполнить в любом случае».
-          files: desktop/dist/MiniBrowser-Setup.exe
+            Скачайте **Glassbrowser-Setup.exe** и запустите его. Если Windows покажет «Windows защитила ваш компьютер», нажмите «Подробнее» → «Выполнить в любом случае».
+          files: desktop/dist/Glassbrowser-Setup.exe
           overwrite_files: true
           make_latest: false

@@ -12,6 +12,7 @@
 </head>
 <body>
   <div id="bg"></div>
+  <canvas id="rain" aria-hidden="true" hidden></canvas>
 
   <main>
     <section id="hero">
@@ -60,6 +61,15 @@
       <span>Прозрачность стекла <output id="glass-value">65%</output></span>
       <input id="glass-range" type="range" min="0" max="100" step="5" value="65">
     </label>
+    <label class="switch-row" for="rain-on">
+      <span>Дождь на стекле</span>
+      <input id="rain-on" type="checkbox" role="switch">
+    </label>
+    <label class="slider" for="rain-range" id="rain-strength">
+      <span>Сила дождя <output id="rain-value">50%</output></span>
+      <input id="rain-range" type="range" min="0" max="100" step="5" value="50">
+    </label>
+    <p class="hint-small" id="rain-hint">Каплю можно взять мышью или пальцем. Щелчок по пустому месту добавляет новую.</p>
     <label class="upload">
       <input id="photo" type="file" accept="image/*">
       <span>Своё фото…</span>
@@ -79,6 +89,7 @@
   </div>
 
   <script src="facts.js"></script>
+  <script src="rain.js"></script>
   <script src="start.js"></script>
 </body>
 </html>

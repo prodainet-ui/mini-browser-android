@@ -1,5 +1,5 @@
 'use strict';
-// Начальная страница «Моего браузера».
+// Начальная страница Glassbrowser.
 
 const $ = id => document.getElementById(id);
 // Данные от браузера: частые сайты и курсы валют.
@@ -326,7 +326,7 @@ const CURRENCIES = [
 ];
 
 async function loadRates() {
-  if (!bridge) { $('rates-body').textContent = 'Курсы доступны только в «Моём браузере».'; return; }
+  if (!bridge) { $('rates-body').textContent = 'Курсы доступны только в Glassbrowser.'; return; }
   try {
     const r = await bridge.rates();
     if (!r || !r.rates) throw new Error('empty');
@@ -362,11 +362,17 @@ function applyTheme() {
   const bg = $('bg');
   if (id === 'photo') {
     const photo = store.get('photo', null);
-    if (photo) { bg.style.background = `center / cover no-repeat url("${photo}")`; markTheme(id); return; }
+    if (photo) {
+      bg.style.background = `center / cover no-repeat url("${photo}")`;
+      markTheme(id);
+      window.rain?.setBackground({ photo });
+      return;
+    }
   }
   const theme = THEMES.find(t => t.id === id) || THEMES[1];
   bg.style.background = theme.bg;
   markTheme(theme.id);
+  window.rain?.setBackground({ css: theme.bg });
 }
 
 function markTheme(id) {
@@ -445,8 +451,34 @@ $('glass-range').addEventListener('input', e => {
 });
 applyGlassOpacity(store.get('glassOpacity', 65));
 
+// Дождь на стекле. По умолчанию включён, кроме случаев, когда в системе просят меньше анимаций.
+const rainSupported = !!window.rain && window.rain.init($('rain'));
+function applyRain() {
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const perf = document.documentElement.classList.contains('perf');
+  const wanted = store.get('rain', !reduce);
+  const on = rainSupported && wanted && !perf;
+  $('rain-on').checked = on;
+  $('rain-on').disabled = !rainSupported || perf;
+  $('rain-strength').hidden = !on;
+  $('rain-hint').textContent = !rainSupported ? 'Это устройство не поддерживает WebGL, дождь недоступен.'
+    : perf ? 'В производительном режиме дождь выключен.'
+    : 'Каплю можно взять мышью или пальцем. Щелчок по пустому месту добавляет новую.';
+  if (window.rain && rainSupported) window.rain.setEnabled(on);
+}
+function applyRainIntensity(percent) {
+  const v = Math.min(100, Math.max(0, Number(percent)));
+  $('rain-range').value = v;
+  $('rain-value').textContent = v + '%';
+  if (rainSupported) window.rain.setIntensity(v / 100);
+}
+$('rain-on').addEventListener('change', e => { store.set('rain', e.target.checked); applyRain(); });
+$('rain-range').addEventListener('input', e => { applyRainIntensity(e.target.value); store.set('rainIntensity', Number(e.target.value)); });
+applyRainIntensity(store.get('rainIntensity', 50));
+
 applyTheme();
 renderThemePicker();
+applyRain();
 tickClock();
 showFact(false);
 setInterval(tickClock, 10 * 1000);
@@ -454,6 +486,6 @@ renderTiles();
 loadWeather();
 loadRates();
 // Производительный режим браузера: без размытия, теней и анимаций
-if (bridge && bridge.perf) bridge.perf().then(on => document.documentElement.classList.toggle('perf', !!on)).catch(() => {});
+if (bridge && bridge.perf) bridge.perf().then(on => { document.documentElement.classList.toggle('perf', !!on); applyRain(); }).catch(() => {});
 // Обновляем погоду, когда вкладка снова становится видимой
 document.addEventListener('visibilitychange', () => { if (!document.hidden) loadWeather(); });

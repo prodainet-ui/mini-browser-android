@@ -936,8 +936,8 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         new AlertDialog.Builder(this)
-                .setTitle("Мой браузер " + version)
-                .setMessage("Мобильная версия «Моего браузера».\nДвижок: Android System WebView (Chromium).")
+                .setTitle("Glassbrowser " + version)
+                .setMessage("Мобильная версия Glassbrowser.\nДвижок: Android System WebView (Chromium).")
                 .setPositiveButton("OK", null).show();
     }
 
