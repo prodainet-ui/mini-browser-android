@@ -6,9 +6,12 @@ const {
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const { pathToFileURL } = require('url');
 
 const APP_NAME = 'Мой браузер';
+// Системное размытие Acrylic есть только в Windows 11 22H2 (сборка 22621) и новее.
+const GLASS_SUPPORTED = process.platform === 'win32' && Number(os.release().split('.')[2] || 0) >= 22621;
 const START_URL = pathToFileURL(path.join(__dirname, 'ui', 'start.html')).href;
 const HOME = START_URL;
 const isStartUrl = u => typeof u === 'string' && u.split(/[?#]/)[0] === START_URL;
@@ -98,7 +101,7 @@ function savedBoundsAreVisible(b) {
 function start() {
   Menu.setApplicationMenu(null);
   bookmarks = readJson('bookmarks.json', []);
-  settings = { theme: 'system', ...readJson('settings.json', {}) };
+  settings = { theme: 'system', glass: true, ...readJson('settings.json', {}) };
   nativeTheme.themeSource = ['light', 'dark'].includes(settings.theme) ? settings.theme : 'system';
   nativeTheme.on('updated', applyThemeColors);
   history = readJson('history.json', []);
@@ -113,7 +116,7 @@ function start() {
     minHeight: 400,
     title: APP_NAME,
     icon: path.join(__dirname, 'ui', 'icon.png'),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#202124' : '#ffffff',
+    backgroundColor: glassOn() ? '#00000000' : pageBackground(),
   });
   if (ws.maximized) win.maximize();
 
@@ -121,8 +124,9 @@ function start() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
   });
   win.contentView.addChildView(chrome);
+  applyGlass();
   chrome.webContents.loadFile(path.join(__dirname, 'ui', 'index.html'));
-  chrome.webContents.on('did-finish-load', () => { chromeSend('bookmarks', bookmarks); sendState(); });
+  chrome.webContents.on('did-finish-load', () => { chromeSend('glass', glassOn()); chromeSend('bookmarks', bookmarks); sendState(); });
   chrome.webContents.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
 
   for (const ev of ['resize', 'maximize', 'unmaximize', 'restore', 'enter-full-screen'])
@@ -392,8 +396,27 @@ function setTheme(theme) {
 
 function applyThemeColors() {
   if (!win) return;
-  win.setBackgroundColor(pageBackground());
+  win.setBackgroundColor(glassOn() ? '#00000000' : pageBackground());
   for (const t of tabs) t.view.setBackgroundColor(pageBackground());
+}
+
+// ───── Стеклянный интерфейс: панель браузера прозрачная, под ней размытие Acrylic ─────
+
+const glassOn = () => GLASS_SUPPORTED && settings.glass !== false;
+
+function applyGlass() {
+  if (!win) return;
+  const on = glassOn();
+  try { if (GLASS_SUPPORTED) win.setBackgroundMaterial(on ? 'acrylic' : 'none'); } catch { /* нет поддержки */ }
+  win.setBackgroundColor(on ? '#00000000' : pageBackground());
+  chrome.setBackgroundColor(on ? '#00000000' : pageBackground());
+  chromeSend('glass', on);
+}
+
+function toggleGlass() {
+  settings.glass = !glassOn();
+  writeJson('settings.json', settings);
+  applyGlass();
 }
 
 // ───────────────────────────── Раскладка окна ─────────────────────────────
@@ -630,6 +653,10 @@ function mainMenuTemplate() {
       label: 'Тема оформления', submenu: [
         ['system', 'Как в Windows'], ['light', 'Светлая'], ['dark', 'Тёмная'],
       ].map(([id, label]) => ({ label, type: 'radio', checked: settings.theme === id, click: () => setTheme(id) })),
+    },
+    {
+      label: GLASS_SUPPORTED ? 'Стеклянный интерфейс' : 'Стеклянный интерфейс (нужна Windows 11)',
+      type: 'checkbox', checked: glassOn(), enabled: GLASS_SUPPORTED, click: toggleGlass,
     },
     { type: 'separator' },
     { label: 'Очистить данные браузера…', click: clearBrowsingData },

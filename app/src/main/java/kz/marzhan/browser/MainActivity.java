@@ -339,11 +339,18 @@ public class MainActivity extends Activity {
         hideKeyboard();
         address.clearFocus();
         renderTabs();
+        // Android 12+: страница под списком вкладок размывается, список лежит на «матовом стекле»
+        if (Build.VERSION.SDK_INT >= 31) {
+            webContainer.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(
+                    dp(22), dp(22), android.graphics.Shader.TileMode.CLAMP));
+            tabsOverlay.setBackgroundColor(getColor(R.color.overlay_glass));
+        }
         tabsOverlay.setVisibility(View.VISIBLE);
     }
 
     private void hideTabs() {
         tabsOverlay.setVisibility(View.GONE);
+        if (Build.VERSION.SDK_INT >= 31) webContainer.setRenderEffect(null);
     }
 
     private void renderTabs() {
@@ -356,7 +363,8 @@ public class MainActivity extends Activity {
             row.setPadding(dp(14), dp(10), dp(4), dp(10));
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(dp(14));
-            bg.setColor(getColor(t == current ? R.color.tab_active : R.color.tab_card));
+            bg.setColor(getColor(t == current ? R.color.tab_active_glass : R.color.tab_card_glass));
+            bg.setStroke(dp(1), getColor(R.color.glass_edge));
             if (t == current) bg.setStroke(dp(2), getColor(R.color.accent));
             row.setBackground(bg);
             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(

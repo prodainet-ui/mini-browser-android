@@ -362,3 +362,49 @@ main {
   .round { right: 16px; bottom: 16px; }
   #dialog-form { width: calc(100% - 32px); }
 }
+
+/* ─── Стекло: поиск, плитки, факт дня и карточки — полупрозрачные, с размытием фона ─── */
+:root {
+  --frost: rgba(255, 255, 255, .16);
+  --frost-strong: rgba(255, 255, 255, .26);
+  --frost-edge: rgba(255, 255, 255, .34);
+  --frost-shine: inset 0 1px 0 rgba(255, 255, 255, .35);
+  --frost-blur: blur(22px) saturate(160%);
+}
+#search, .tile .ico, #fact, .card {
+  -webkit-backdrop-filter: var(--frost-blur);
+  backdrop-filter: var(--frost-blur);
+}
+#search {
+  background: var(--frost);
+  border: 1px solid var(--frost-edge);
+  color: #fff;
+  box-shadow: 0 10px 34px -12px rgba(0, 0, 0, .35), var(--frost-shine);
+  transition: background .15s, border-color .15s;
+}
+#search:focus-within { background: var(--frost-strong); border-color: rgba(255, 255, 255, .7); }
+#search svg { color: rgba(255, 255, 255, .85); }
+#q { color: #fff; }
+#q::placeholder { color: rgba(255, 255, 255, .72); }
+
+.tile .ico {
+  background: var(--frost);
+  border: 1px solid var(--frost-edge);
+  color: #fff;
+  box-shadow: 0 8px 24px -10px rgba(0, 0, 0, .35), var(--frost-shine);
+}
+.tile:hover .ico { background: var(--frost-strong); }
+.tile.add .ico { border-style: dashed; }
+
+#fact {
+  background: rgba(255, 255, 255, .09);
+  border: 1px solid rgba(255, 255, 255, .18);
+  box-shadow: var(--frost-shine);
+}
+#fact:hover { background: rgba(255, 255, 255, .16); }
+
+.card {
+  background: rgba(255, 255, 255, .11);
+  border: 1px solid rgba(255, 255, 255, .24);
+  box-shadow: 0 12px 36px -14px rgba(0, 0, 0, .4), var(--frost-shine);
+}
