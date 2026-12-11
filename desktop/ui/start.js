@@ -453,5 +453,7 @@ setInterval(tickClock, 10 * 1000);
 renderTiles();
 loadWeather();
 loadRates();
+// Производительный режим браузера: без размытия, теней и анимаций
+if (bridge && bridge.perf) bridge.perf().then(on => document.documentElement.classList.toggle('perf', !!on)).catch(() => {});
 // Обновляем погоду, когда вкладка снова становится видимой
 document.addEventListener('visibilitychange', () => { if (!document.hidden) loadWeather(); });

@@ -332,3 +332,71 @@ body.glass #omnibox:hover:not(:focus-within) { filter: none; background: var(--g
 body.glass #find-input { background: var(--glass-field); border-color: var(--glass-edge); }
 body.glass #find-input:focus { background: var(--glass-field-focus); border-color: var(--accent); }
 body.glass .bm input { background: var(--glass-field-focus); }
+
+/* ─── Полоса вкладок вместо заголовка окна ─── */
+#tabstrip {
+  position: relative;
+  -webkit-app-region: drag;                 /* окно перетаскивается за свободное место */
+  padding-right: 146px;                     /* справа — кнопки окна Windows */
+}
+#tabstrip .tab, #tabstrip button { -webkit-app-region: no-drag; }
+
+/* ─── Глянцевое стекло над вкладками ─── */
+:root {
+  --gloss-top: rgba(255, 255, 255, .78);
+  --gloss-mid: rgba(255, 255, 255, .16);
+  --gloss-rim: rgba(255, 255, 255, .95);
+  --gloss-spot: rgba(255, 255, 255, .8);
+  --gloss-tab: rgba(255, 255, 255, .82);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --gloss-top: rgba(255, 255, 255, .2);
+    --gloss-mid: rgba(255, 255, 255, .03);
+    --gloss-rim: rgba(255, 255, 255, .22);
+    --gloss-spot: rgba(255, 255, 255, .18);
+    --gloss-tab: rgba(255, 255, 255, .12);
+  }
+}
+/* Блик сверху, как у стеклянной капли: светлая полоса, мягкое пятно и яркая кромка */
+body.glass #tabstrip {
+  background:
+    radial-gradient(60% 140% at 18% -55%, var(--gloss-spot), transparent 70%),
+    radial-gradient(35% 90% at 82% -40%, var(--gloss-spot), transparent 70%),
+    linear-gradient(180deg, var(--gloss-top) 0%, var(--gloss-mid) 48%, transparent 100%);
+  box-shadow: inset 0 1px 0 var(--gloss-rim);
+}
+body.glass #tabstrip::after {               /* тонкая отражённая линия у нижнего края полосы */
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--gloss-rim) 30%, var(--gloss-rim) 70%, transparent);
+  opacity: .5;
+  pointer-events: none;
+}
+body.glass .tab.active {
+  background: linear-gradient(180deg, var(--gloss-tab) 0%, var(--glass-bar) 70%);
+  box-shadow:
+    inset 0 1px 0 var(--gloss-rim),
+    inset 1px 0 0 var(--glass-edge),
+    inset -1px 0 0 var(--glass-edge),
+    0 -4px 14px -6px rgba(0, 0, 0, .18);
+}
+body.glass .tab:not(.active):hover {
+  background: linear-gradient(180deg, var(--glass-hover), transparent);
+  box-shadow: inset 0 1px 0 var(--glass-edge);
+}
+body.glass #nav { box-shadow: inset 0 1px 0 var(--glass-edge); }
+body.glass #omnibox { box-shadow: inset 0 1px 0 var(--gloss-rim), inset 0 -1px 0 var(--glass-line); }
+
+/* ─── Производительный режим: без размытия, бликов, теней и анимаций ─── */
+body.perf *, body.perf *::before, body.perf *::after {
+  transition: none !important;
+  animation: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+body.perf #tabstrip::after { display: none; }
+body.perf .tab.active, body.perf #omnibox, body.perf #nav { box-shadow: none !important; }
+body.perf .spinner { border-top-color: var(--accent); border-color: var(--accent); }

@@ -6,5 +6,6 @@ if (location.protocol === 'file:' && /\/ui\/start\.html$/.test(location.pathname
   contextBridge.exposeInMainWorld('startPage', {
     topSites: () => ipcRenderer.invoke('start:top-sites'),
     rates: () => ipcRenderer.invoke('start:rates'),
+    perf: () => ipcRenderer.invoke('start:perf'),
   });
 }

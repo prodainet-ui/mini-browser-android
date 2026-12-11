@@ -101,7 +101,7 @@ function savedBoundsAreVisible(b) {
 function start() {
   Menu.setApplicationMenu(null);
   bookmarks = readJson('bookmarks.json', []);
-  settings = { theme: 'system', glass: true, glassAlpha: 0.58, ...readJson('settings.json', {}) };
+  settings = { theme: 'system', glass: true, glassAlpha: 0.58, performance: false, ...readJson('settings.json', {}) };
   nativeTheme.themeSource = ['light', 'dark'].includes(settings.theme) ? settings.theme : 'system';
   nativeTheme.on('updated', applyThemeColors);
   history = readJson('history.json', []);
@@ -117,6 +117,8 @@ function start() {
     title: APP_NAME,
     icon: path.join(__dirname, 'ui', 'icon.png'),
     backgroundColor: glassOn() ? '#00000000' : pageBackground(),
+    titleBarStyle: 'hidden',
+    titleBarOverlay: titleBarOverlay(),
   });
   if (ws.maximized) win.maximize();
 
@@ -126,7 +128,7 @@ function start() {
   win.contentView.addChildView(chrome);
   applyGlass();
   chrome.webContents.loadFile(path.join(__dirname, 'ui', 'index.html'));
-  chrome.webContents.on('did-finish-load', () => { chromeSend('glass', glassOn(), settings.glassAlpha); chromeSend('bookmarks', bookmarks); sendState(); });
+  chrome.webContents.on('did-finish-load', () => { chromeSend('glass', glassOn(), settings.glassAlpha); chromeSend('perf', !!settings.performance); chromeSend('bookmarks', bookmarks); sendState(); });
   chrome.webContents.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
 
   for (const ev of ['resize', 'maximize', 'unmaximize', 'restore', 'enter-full-screen'])
@@ -255,6 +257,9 @@ function activateTab(id, focusPage = false) {
   const tab = tabs.find(t => t.id === id);
   if (!tab) return;
   if (findOpen && activeId !== id) closeFind();
+  const prev = tabs.find(t => t.id === activeId);
+  if (prev) prev.lastActive = Date.now();
+  tab.lastActive = Date.now();
   activeId = id;
   if (tab.pendingUrl) loadInTab(tab, tab.pendingUrl);
   layout();
@@ -299,15 +304,18 @@ function wireTab(tab) {
   const { wc } = tab;
 
   wc.on('page-title-updated', (_e, title) => {
+    if (tab.pendingUrl) return; // выгруженная вкладка сохраняет прежнее название
     tab.title = title;
     const last = history[history.length - 1];
     if (last && last.url === wc.getURL()) { last.title = title; saveLater('history.json', history); }
     sendState();
   });
-  wc.on('page-favicon-updated', (_e, favicons) => { tab.favicon = favicons[0] || null; sendState(); });
+  wc.on('page-favicon-updated', (_e, favicons) => {
+    if (tab.pendingUrl) return; tab.favicon = favicons[0] || null; sendState(); });
   wc.on('did-start-loading', () => { tab.loading = true; sendState(); });
   wc.on('did-stop-loading', () => { tab.loading = false; sendState(); });
   wc.on('did-navigate', (_e, url) => {
+    if (tab.pendingUrl) return;
     if (!url.startsWith('data:')) {
       tab.errorUrl = null;
       tab.favicon = null;
@@ -394,15 +402,22 @@ function setTheme(theme) {
   nativeTheme.themeSource = theme; // system | light | dark — сайты тоже получают prefers-color-scheme
 }
 
+// Кнопки «свернуть / развернуть / закрыть» рисует Windows поверх прозрачной полосы вкладок.
+function titleBarOverlay() {
+  const dark = nativeTheme.shouldUseDarkColors;
+  return { color: '#00000000', symbolColor: dark ? '#e8eaed' : '#202124', height: 38 };
+}
+
 function applyThemeColors() {
   if (!win) return;
+  try { win.setTitleBarOverlay(titleBarOverlay()); } catch { /* не Windows */ }
   win.setBackgroundColor(glassOn() ? '#00000000' : pageBackground());
   for (const t of tabs) t.view.setBackgroundColor(pageBackground());
 }
 
 // ───── Стеклянный интерфейс: панель браузера прозрачная, под ней размытие Acrylic ─────
 
-const glassOn = () => GLASS_SUPPORTED && settings.glass !== false;
+const glassOn = () => GLASS_SUPPORTED && settings.glass !== false && !settings.performance;
 
 function applyGlass() {
   if (!win) return;
@@ -412,6 +427,37 @@ function applyGlass() {
   chrome.setBackgroundColor(on ? '#00000000' : pageBackground());
   chromeSend('glass', on, settings.glassAlpha);
 }
+
+// ───── Производительный режим: без размытия и анимаций, фоновые вкладки выгружаются ─────
+
+const UNLOAD_AFTER_MS = 10 * 60 * 1000;
+
+function togglePerformance() {
+  settings.performance = !settings.performance;
+  writeJson('settings.json', settings);
+  applyGlass();
+  chromeSend('perf', settings.performance);
+  // Открытые начальные страницы перерисуются в новом режиме
+  for (const t of tabs) if (!t.pendingUrl && isStartUrl(t.wc.getURL())) t.wc.reload();
+}
+
+function unloadIdleTabs() {
+  if (!settings.performance) return;
+  const now = Date.now();
+  for (const t of tabs) {
+    if (t.id === activeId || t.pendingUrl || t.wc.isDestroyed()) continue;
+    if (now - (t.lastActive || now) < UNLOAD_AFTER_MS) continue;
+    if (t.loading || t.wc.isCurrentlyAudible()) continue;
+    const url = t.wc.getURL();
+    if (!/^https?:/i.test(url)) continue;
+    t.pendingUrl = url;           // при открытии вкладка загрузится снова
+    t.wc.loadURL('about:blank').catch(() => {});
+  }
+  sendState();
+}
+setInterval(unloadIdleTabs, 60 * 1000);
+
+ipcMain.handle('start:perf', () => !!settings.performance);
 
 function setGlassAlpha(alpha) {
   settings.glassAlpha = alpha;
@@ -663,6 +709,10 @@ function mainMenuTemplate() {
     {
       label: GLASS_SUPPORTED ? 'Стеклянный интерфейс' : 'Стеклянный интерфейс (нужна Windows 11)',
       type: 'checkbox', checked: glassOn(), enabled: GLASS_SUPPORTED, click: toggleGlass,
+    },
+    {
+      label: 'Производительный режим', type: 'checkbox', checked: !!settings.performance, click: togglePerformance,
+      toolTip: 'Без размытия и анимаций, фоновые вкладки выгружаются через 10 минут',
     },
     {
       label: 'Прозрачность стекла', enabled: glassOn(), submenu: [

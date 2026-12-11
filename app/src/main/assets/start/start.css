@@ -415,3 +415,15 @@ main {
 .slider span { display: flex; justify-content: space-between; margin-bottom: 6px; }
 .slider output { color: var(--muted); font-variant-numeric: tabular-nums; }
 .slider input { width: 100%; accent-color: #8ab4f8; }
+
+/* Производительный режим: плотные поверхности вместо размытия */
+.perf *, .perf *::before, .perf *::after {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  transition: none !important;
+  animation: none !important;
+}
+.perf #search, .perf .tile .ico, .perf #fact, .perf .card, .perf #theme-panel, .perf .round {
+  background: rgba(22, 28, 40, .82) !important;
+  box-shadow: none !important;
+}

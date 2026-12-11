@@ -40,6 +40,7 @@ let renamingIndex = null;
 // ───────────────────────────── Состояние от главного процесса ─────────────────────────────
 
 api.on('state', s => { state = s; render(); });
+api.on('perf', on => document.body.classList.toggle('perf', !!on));
 api.on('glass', (on, alpha) => {
   document.body.classList.toggle('glass', !!on);
   if (typeof alpha === 'number') document.documentElement.style.setProperty('--ga', String(alpha));
