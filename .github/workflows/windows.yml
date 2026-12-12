@@ -44,7 +44,10 @@ jobs:
           body: |
             Скачайте **Glassbrowser-Setup.exe** и запустите его.
             Если Windows покажет «Windows защитила ваш компьютер», нажмите «Подробнее» → «Выполнить в любом случае».
-          files: desktop/dist/Glassbrowser-Setup.exe
+          files: |
+            desktop/dist/Glassbrowser-Setup.exe
+            desktop/dist/Glassbrowser-Setup.exe.blockmap
+            desktop/dist/latest.yml
           make_latest: false
 
       # Постоянная ссылка на свежий установщик: .../releases/download/windows/Glassbrowser-Setup.exe
@@ -56,6 +59,9 @@ jobs:
           body: |
             Здесь всегда лежит самый свежий установщик.
             Скачайте **Glassbrowser-Setup.exe** и запустите его. Если Windows покажет «Windows защитила ваш компьютер», нажмите «Подробнее» → «Выполнить в любом случае».
-          files: desktop/dist/Glassbrowser-Setup.exe
+          files: |
+            desktop/dist/Glassbrowser-Setup.exe
+            desktop/dist/Glassbrowser-Setup.exe.blockmap
+            desktop/dist/latest.yml
           overwrite_files: true
           make_latest: false

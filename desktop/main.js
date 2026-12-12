@@ -2,7 +2,7 @@
 
 const {
   app, BaseWindow, WebContentsView, ipcMain, Menu, shell, clipboard,
-  session, nativeTheme, screen, dialog, net,
+  session, nativeTheme, screen, dialog, net, Notification,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -138,6 +138,7 @@ function start() {
   win.on('closed', () => { win = null; });
 
   setupSession();
+  setupUpdater();
   restoreSession();
   layout();
 }
@@ -517,6 +518,7 @@ function sendState() {
     loading: !!t?.loading,
     bookmarked: !!url && bookmarks.some(b => b.url === url),
     zoom: t && !t.wc.isDestroyed() ? Math.round(t.wc.getZoomFactor() * 100) : 100,
+    update: updateState,
     downloadsActive: active.length,
     downloadsProgress: total ? Math.round((received / total) * 100) : null,
     hasDownloads: downloads.length > 0,
@@ -722,6 +724,7 @@ function mainMenuTemplate() {
     { type: 'separator' },
     { label: 'Очистить данные браузера…', click: clearBrowsingData },
     { label: 'Инструменты разработчика', accelerator: 'F12', click: () => activeTab()?.wc.openDevTools() },
+    { label: updateState.state === 'ready' ? `Перезапустить и обновить до ${updateState.version}` : 'Проверить обновления', click: () => (updateState.state === 'ready' ? installUpdate() : checkForUpdates(true)) },
     { label: 'О программе', click: showAbout },
     { type: 'separator' },
     { label: 'Выход', click: () => win?.close() },
@@ -735,6 +738,65 @@ async function clearBrowsingData() {
   await session.defaultSession.clearStorageData();
   await session.defaultSession.clearCache();
   dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'Данные браузера очищены.' });
+}
+
+// ───────────────────────────── Обновления ─────────────────────────────
+// Новая версия скачивается в фоне с GitHub. Когда готова — уведомление и кнопка «Обновить».
+// Если её не нажать, обновление тихо установится при закрытии браузера.
+
+let updater = null;
+let updateState = { state: 'idle' };   // idle | checking | downloading | ready
+let manualCheck = false;
+
+function setupUpdater() {
+  if (!app.isPackaged) return;            // при разработке не проверяем
+  try { ({ autoUpdater: updater } = require('electron-updater')); } catch { return; }
+  updater.autoDownload = true;
+  updater.autoInstallOnAppQuit = true;
+  updater.on('update-available', info => { updateState = { state: 'downloading', version: info.version, percent: 0 }; sendState(); });
+  updater.on('download-progress', p => { updateState.percent = Math.round(p.percent || 0); scheduleState(); });
+  updater.on('update-not-available', () => {
+    updateState = { state: 'idle' };
+    if (manualCheck) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: `У вас последняя версия: ${app.getVersion()}.` });
+    manualCheck = false;
+  });
+  updater.on('update-downloaded', info => {
+    updateState = { state: 'ready', version: info.version };
+    sendState();
+    try {
+      const n = new Notification({ title: APP_NAME, body: `Версия ${info.version} загружена. Нажмите, чтобы перезапустить и обновиться.`, icon: path.join(__dirname, 'ui', 'icon.png') });
+      n.on('click', installUpdate);
+      n.show();
+    } catch { /* уведомления недоступны */ }
+    if (win) win.flashFrame(true);
+  });
+  updater.on('error', err => {
+    if (updateState.state !== 'ready') updateState = { state: 'idle' };
+    if (manualCheck) dialog.showMessageBox(win, { type: 'warning', title: APP_NAME, message: 'Не удалось проверить обновления.', detail: String(err?.message || err).slice(0, 300) });
+    manualCheck = false;
+    sendState();
+  });
+  setTimeout(() => checkForUpdates(false), 15 * 1000);
+  setInterval(() => checkForUpdates(false), 4 * 60 * 60 * 1000);
+}
+
+function checkForUpdates(manual) {
+  if (!updater) {
+    if (manual) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'Проверка обновлений работает только в установленной версии.' });
+    return;
+  }
+  if (updateState.state === 'downloading') {
+    if (manual) dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: `Загружается версия ${updateState.version}: ${updateState.percent || 0}%.` });
+    return;
+  }
+  manualCheck = manual;
+  updater.checkForUpdates().catch(() => {});
+}
+
+function installUpdate() {
+  if (!updater || updateState.state !== 'ready') return;
+  saveAll();
+  setImmediate(() => updater.quitAndInstall(false, true));   // установить и сразу запустить новую версию
 }
 
 function showAbout() {
@@ -879,6 +941,7 @@ const commands = {
   activate: id => activateTab(id, true),
   focusPage: () => activeTab()?.wc.focus(),
   resetZoom: () => zoom(activeTab(), 0),
+  installUpdate: () => installUpdate(),
   toggleBookmark,
 
   openBookmark: (i, inNewTab) => {

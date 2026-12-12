@@ -1,7 +1,7 @@
 {
   "name": "minibrowser",
   "productName": "MiniBrowser",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Glassbrowser",
   "main": "main.js",
   "author": "Marzhan",
@@ -18,9 +18,21 @@
     "appId": "kz.marzhan.minibrowser",
     "productName": "MiniBrowser",
     "copyright": "© 2026 Marzhan",
-    "directories": { "output": "dist", "buildResources": "build" },
-    "files": ["main.js", "preload.js", "start-preload.js", "ui/**", "package.json"],
-    "electronLanguages": ["ru", "en-US"],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "start-preload.js",
+      "ui/**",
+      "package.json"
+    ],
+    "electronLanguages": [
+      "ru",
+      "en-US"
+    ],
     "win": {
       "target": "nsis",
       "icon": "build/icon.ico",
@@ -36,12 +48,23 @@
       "createStartMenuShortcut": true,
       "shortcutName": "Glassbrowser",
       "uninstallDisplayName": "Glassbrowser",
-      "installerLanguages": ["ru_RU"],
+      "installerLanguages": [
+        "ru_RU"
+      ],
       "language": "1049",
       "multiLanguageInstaller": false,
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false,
       "artifactName": "Glassbrowser-Setup.exe"
-    }
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://github.com/prodainet-ui/mini-browser-android/releases/download/windows/"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
   }
 }

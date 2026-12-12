@@ -35,7 +35,10 @@ jobs:
           gradle assembleRelease --no-daemon --stacktrace
 
       - name: Подготовка файла
-        run: cp app/build/outputs/apk/release/app-release.apk Glassbrowser.apk
+        id: prep
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk Glassbrowser.apk
+          echo "notes=$(git log -1 --format=%s)" >> "$GITHUB_OUTPUT"
 
       - name: Публикация в Releases
         uses: softprops/action-gh-release@v2
@@ -43,6 +46,8 @@ jobs:
           tag_name: v1.0.${{ github.run_number }}
           name: Glassbrowser 1.0.${{ github.run_number }}
           body: |
+            Что нового: ${{ steps.prep.outputs.notes }}
+
             Скачайте **Glassbrowser.apk** на телефон и откройте файл, чтобы установить.
             Новая версия ставится поверх старой — вкладки и закладки сохранятся.
             Начиная с этой версии приложение подписано новым ключом: если стоит версия 1.0.6 или старше, удалите её один раз перед установкой.

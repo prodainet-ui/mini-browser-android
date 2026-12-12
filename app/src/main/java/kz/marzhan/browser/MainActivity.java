@@ -76,6 +76,7 @@ public class MainActivity extends Activity {
     private final List<Tab> tabs = new ArrayList<>();
     private Tab current;
     private Store store;
+    private Updater updater;
 
     private EditText address;
     private ProgressBar progress;
@@ -235,6 +236,8 @@ public class MainActivity extends Activity {
             updateTabCount();
         }
         handleIntent(getIntent());
+        updater = new Updater(this);
+        updater.check(false);
     }
 
     @Override
@@ -772,7 +775,7 @@ public class MainActivity extends Activity {
 
     private static final int M_NEW_TAB = 1, M_BOOKMARK = 2, M_BOOKMARKS = 3, M_HISTORY = 4, M_FIND = 5,
             M_SHARE = 6, M_DESKTOP = 7, M_DOWNLOADS = 8, M_CLEAR = 9, M_ABOUT = 10,
-            M_THEME = 11, M_DARKEN = 12;
+            M_THEME = 11, M_DARKEN = 12, M_UPDATE = 13;
 
     private void showMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
@@ -792,6 +795,7 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33)
             m.add(0, M_DARKEN, 7, "Затемнять все сайты").setCheckable(true).setChecked(store.darkenSites());
         m.add(0, M_CLEAR, 8, "Очистить данные браузера");
+        m.add(0, M_UPDATE, 9, "Проверить обновления");
         m.add(0, M_ABOUT, 9, "О программе");
         popup.setOnMenuItemClickListener(item -> {
             switch (item.getItemId()) {
@@ -805,6 +809,7 @@ public class MainActivity extends Activity {
                 case M_DESKTOP: toggleDesktopMode(); break;
                 case M_CLEAR: clearData(); break;
                 case M_ABOUT: showAbout(); break;
+                case M_UPDATE: updater.check(true); break;
                 case M_THEME: chooseTheme(); break;
                 case M_DARKEN: toggleDarkenSites(); break;
                 default: return false;
@@ -993,6 +998,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         for (Tab t : tabs) t.view.destroy();
+        if (updater != null) updater.unregister();
         super.onDestroy();
     }
 }

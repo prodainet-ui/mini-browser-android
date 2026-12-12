@@ -400,3 +400,17 @@ body.perf *, body.perf *::before, body.perf *::after {
 body.perf #tabstrip::after { display: none; }
 body.perf .tab.active, body.perf #omnibox, body.perf #nav { box-shadow: none !important; }
 body.perf .spinner { border-top-color: var(--accent); border-color: var(--accent); }
+
+/* Кнопка «Обновить до …» в адресной строке */
+.pill.accent {
+  height: 28px;
+  margin: 0 4px;
+  border: 0;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+}
+.pill.accent:hover { background: var(--accent); color: #fff; filter: brightness(1.1); }
+@media (prefers-color-scheme: dark) { .pill.accent, .pill.accent:hover { color: #202124; } }

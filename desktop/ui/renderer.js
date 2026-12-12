@@ -100,6 +100,11 @@ function render() {
   zoom.hidden = state.zoom === 100;
   zoom.textContent = `${state.zoom}%`;
 
+  const upd = $('update');
+  const ready = state.update && state.update.state === 'ready';
+  upd.hidden = !ready;
+  if (ready) upd.textContent = `Обновить до ${state.update.version}`;
+
   const badge = $('dl-badge');
   badge.hidden = !state.downloadsActive;
   badge.textContent = state.downloadsProgress != null ? `${state.downloadsProgress}` : String(state.downloadsActive);
@@ -176,6 +181,7 @@ $('star').addEventListener('click', () => api.send('toggleBookmark'));
 $('zoom').addEventListener('click', () => api.send('resetZoom'));
 $('menu').addEventListener('click', e => openPopup(e.currentTarget, 'menu'));
 $('downloads').addEventListener('click', e => openPopup(e.currentTarget, 'downloads'));
+$('update').addEventListener('click', () => api.send('installUpdate'));
 
 address.addEventListener('input', () => { dirty = true; });
 address.addEventListener('keydown', e => {
