@@ -414,3 +414,29 @@ body.perf .spinner { border-top-color: var(--accent); border-color: var(--accent
 }
 .pill.accent:hover { background: var(--accent); color: #fff; filter: brightness(1.1); }
 @media (prefers-color-scheme: dark) { .pill.accent, .pill.accent:hover { color: #202124; } }
+
+/* ─── Щит блокировки рекламы ─── */
+.shield {
+  display: inline-flex; align-items: center; gap: 3px; flex: none;
+  height: 26px; padding: 0 7px 0 5px; margin-right: 2px; border-radius: 13px;
+  color: #1e8e3e; font: 600 11px/1 "Segoe UI", system-ui, sans-serif;
+}
+.shield:hover { background: var(--hover); }
+.shield svg { width: 16px; height: 16px; }
+.shield:not(.off) svg { fill: rgba(30, 142, 62, .14); }
+.shield.off { color: var(--muted); }
+#shield-count:empty { display: none; }
+@media (prefers-color-scheme: dark) { .shield { color: #81c995; } .shield:not(.off) svg { fill: rgba(129, 201, 149, .16); } }
+
+/* ─── Инкогнито ─── */
+:root { --incog: #7b4fd6; --incog-soft: rgba(123, 79, 214, .14); }
+@media (prefers-color-scheme: dark) { :root { --incog: #b394ff; --incog-soft: rgba(179, 148, 255, .16); } }
+#incog-chip {
+  flex: none; margin-right: 6px; padding: 3px 9px; border-radius: 10px;
+  background: var(--incog); color: #fff; font: 600 11px/1.2 "Segoe UI", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) { #incog-chip { color: #1b1530; } }
+body.incognito #omnibox { box-shadow: inset 0 0 0 1px var(--incog); }
+.tab.incog .title { color: var(--incog); }
+.tab.incog.active { box-shadow: inset 0 -2px 0 var(--incog); }
+.tab.incog:not(.active) { background: var(--incog-soft); }

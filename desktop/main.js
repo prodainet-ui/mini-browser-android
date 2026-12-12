@@ -101,7 +101,7 @@ function savedBoundsAreVisible(b) {
 function start() {
   Menu.setApplicationMenu(null);
   bookmarks = readJson('bookmarks.json', []);
-  settings = { theme: 'system', glass: true, glassAlpha: 0.58, performance: false, ...readJson('settings.json', {}) };
+  settings = { theme: 'system', glass: true, glassAlpha: 0.58, performance: false, adblock: true, adblockAllow: [], cookieReject: true, ...readJson('settings.json', {}) };
   nativeTheme.themeSource = ['light', 'dark'].includes(settings.theme) ? settings.theme : 'system';
   nativeTheme.on('updated', applyThemeColors);
   history = readJson('history.json', []);
@@ -143,8 +143,15 @@ function start() {
   layout();
 }
 
+const INCOGNITO_PARTITION = 'incognito';   // без префикса persist: — хранится только в памяти
+const incognitoSession = () => session.fromPartition(INCOGNITO_PARTITION);
+
 function setupSession() {
-  const ses = session.defaultSession;
+  for (const ses of [session.defaultSession, incognitoSession()]) setupOneSession(ses);
+  setupAdblock();
+}
+
+function setupOneSession(ses) {
   try { ses.setSpellCheckerLanguages(['ru', 'en-US']); } catch { /* словари недоступны */ }
 
   ses.on('will-download', (_e, item) => {
@@ -200,22 +207,25 @@ function saveAll() {
   if (!win) return;
   writeJson('session.json', {
     active: Math.max(0, tabs.findIndex(t => t.id === activeId)),
-    tabs: tabs.map(t => ({ url: isStartUrl(t.pendingUrl || t.wc.getURL()) ? 'start' : displayUrl(t), title: t.title }))
+    tabs: tabs.filter(t => !t.incognito)
+      .map(t => ({ url: isStartUrl(t.pendingUrl || t.wc.getURL()) ? 'start' : displayUrl(t), title: t.title }))
       .filter(t => t.url),
   });
   const b = win.getNormalBounds();
   writeJson('window.json', { ...b, maximized: win.isMaximized() });
+  writeJson('settings.json', settings);
   flushWrites();
 }
 
 // ───────────────────────────── Вкладки ─────────────────────────────
 
 function createTab(url, opts = {}) {
-  const { activate = true, lazy = false, title, index } = opts;
+  const { activate = true, lazy = false, title, index, incognito = false } = opts;
   const view = new WebContentsView({
     webPreferences: {
       contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true,
       preload: path.join(__dirname, 'start-preload.js'),
+      ...(incognito ? { partition: INCOGNITO_PARTITION } : {}),
     },
   });
   view.setBackgroundColor(pageBackground());
@@ -223,7 +233,8 @@ function createTab(url, opts = {}) {
 
   const tab = {
     id: nextId++, view, wc: view.webContents,
-    title: title || 'Новая вкладка', favicon: null, loading: false, errorUrl: null, pendingUrl: null,
+    title: title || (incognito ? 'Инкогнито' : 'Новая вкладка'), favicon: null, loading: false, errorUrl: null, pendingUrl: null,
+    incognito,
   };
   if (index != null && index >= 0 && index <= tabs.length) tabs.splice(index, 0, tab);
   else tabs.push(tab);
@@ -273,12 +284,20 @@ function closeTab(id) {
   if (i < 0) return;
   const [tab] = tabs.splice(i, 1);
   const url = displayUrl(tab);
-  if (url) {
+  if (url && !tab.incognito) {
     closedTabs.push({ url, title: tab.title, index: i });
     if (closedTabs.length > 25) closedTabs.shift();
   }
   win.contentView.removeChildView(tab.view);
+  blockedOnPage.delete(tab.wc.id);
   try { tab.wc.close(); } catch { /* уже закрыта */ }
+  // Закрыта последняя вкладка инкогнито — стираем её cookie, кэш и данные сайтов
+  if (tab.incognito && !tabs.some(t => t.incognito)) {
+    const ses = incognitoSession();
+    ses.clearStorageData().catch(() => {});
+    ses.clearCache().catch(() => {});
+    ses.clearAuthCache().catch(() => {});
+  }
 
   if (!tabs.length) { newTabFocused(); return; }
   if (activeId === id) activateTab(tabs[Math.min(i, tabs.length - 1)].id, true);
@@ -314,13 +333,18 @@ function wireTab(tab) {
   wc.on('page-favicon-updated', (_e, favicons) => {
     if (tab.pendingUrl) return; tab.favicon = favicons[0] || null; sendState(); });
   wc.on('did-start-loading', () => { tab.loading = true; sendState(); });
+  wc.on('dom-ready', () => {
+    if (settings.cookieReject === false || !/^https?:/i.test(wc.getURL())) return;
+    wc.executeJavaScriptInIsolatedWorld(1001, [{ code: COOKIE_SCRIPT }]).catch(() => {});
+  });
   wc.on('did-stop-loading', () => { tab.loading = false; sendState(); });
   wc.on('did-navigate', (_e, url) => {
     if (tab.pendingUrl) return;
     if (!url.startsWith('data:')) {
       tab.errorUrl = null;
       tab.favicon = null;
-      addHistory(url, wc.getTitle());
+      blockedOnPage.delete(wc.id);
+      if (!tab.incognito) addHistory(url, wc.getTitle());
     }
     sendState();
   });
@@ -509,7 +533,9 @@ function sendState() {
   const received = active.reduce((s, d) => s + (d.received || 0), 0);
 
   chromeSend('state', {
-    tabs: tabs.map(x => ({ id: x.id, title: x.title, favicon: x.favicon, loading: x.loading && !x.pendingUrl })),
+    tabs: tabs.map(x => ({ id: x.id, title: x.title, favicon: x.favicon, loading: x.loading && !x.pendingUrl, incognito: !!x.incognito })),
+    incognito: !!t?.incognito,
+    shield: shieldState(t),
     activeId,
     url,
     secure: url.startsWith('https://'),
@@ -688,6 +714,7 @@ function mainMenuTemplate() {
   const z = t ? Math.round(t.wc.getZoomFactor() * 100) : 100;
   return [
     { label: 'Новая вкладка', accelerator: 'Ctrl+T', click: newTabFocused },
+    { label: 'Новая вкладка инкогнито', accelerator: 'Ctrl+Shift+N', click: newIncognitoTab },
     { label: 'Восстановить закрытую вкладку', accelerator: 'Ctrl+Shift+T', enabled: closedTabs.length > 0, click: reopenClosedTab },
     { type: 'separator' },
     { label: 'История', accelerator: 'Ctrl+H', submenu: historyItems() },
@@ -711,6 +738,13 @@ function mainMenuTemplate() {
     {
       label: GLASS_SUPPORTED ? 'Стеклянный интерфейс' : 'Стеклянный интерфейс (нужна Windows 11)',
       type: 'checkbox', checked: glassOn(), enabled: GLASS_SUPPORTED, click: toggleGlass,
+    },
+    {
+      label: 'Блокировка рекламы', type: 'checkbox', checked: settings.adblock !== false, click: toggleAdblock,
+    },
+    {
+      label: 'Отклонять cookie автоматически', type: 'checkbox', checked: settings.cookieReject !== false,
+      click: () => { settings.cookieReject = settings.cookieReject === false; writeJson('settings.json', settings); },
     },
     {
       label: 'Производительный режим', type: 'checkbox', checked: !!settings.performance, click: togglePerformance,
@@ -738,6 +772,117 @@ async function clearBrowsingData() {
   await session.defaultSession.clearStorageData();
   await session.defaultSession.clearCache();
   dialog.showMessageBox(win, { type: 'info', title: APP_NAME, message: 'Данные браузера очищены.' });
+}
+
+// ───────────────────────────── Инкогнито ─────────────────────────────
+
+function newIncognitoTab() {
+  createTab(START_URL + '#incognito', { incognito: true, title: 'Инкогнито' });
+  focusAddress();
+}
+
+// ───────────────────────────── Отказ от cookie ─────────────────────────────
+
+const COOKIE_SCRIPT = (() => {
+  try { return fs.readFileSync(path.join(__dirname, 'ui', 'cookie-reject.js'), 'utf8'); } catch { return ''; }
+})();
+
+// ───────────────────────────── Блокировка рекламы ─────────────────────────────
+// Списки EasyList, EasyPrivacy и «раздражители» (в том числе баннеры cookie) от Ghostery.
+// Скачиваются при первом запуске, хранятся на диске и обновляются раз в неделю.
+
+let blocker = null;
+const blockedOnPage = new Map();       // webContents.id → сколько заблокировано на текущей странице
+
+const hostOf = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
+const allowFilter = host => `@@||${host}^$document`;
+
+async function setupAdblock() {
+  let ElectronBlocker;
+  try { ({ ElectronBlocker } = require('@ghostery/adblocker-electron')); } catch { return; }
+  const cache = dataPath('adblock-engine.bin');
+  try {
+    if (Date.now() - fs.statSync(cache).mtimeMs > 7 * 24 * 60 * 60 * 1000) fs.rmSync(cache);
+  } catch { /* кэша ещё нет */ }
+  try {
+    blocker = await ElectronBlocker.fromPrebuiltFull(fetch, {
+      path: cache,
+      read: fs.promises.readFile,
+      write: fs.promises.writeFile,
+    });
+  } catch {
+    return;                                    // нет интернета при первом запуске — попробуем в следующий раз
+  }
+  const allowed = (settings.adblockAllow || []).map(allowFilter);
+  if (allowed.length) blocker.updateFromDiff({ added: allowed });
+  blocker.on('request-blocked', request => {
+    const id = request.tabId;
+    blockedOnPage.set(id, (blockedOnPage.get(id) || 0) + 1);
+    settings.adblockTotal = (settings.adblockTotal || 0) + 1;
+    scheduleState();
+  });
+  applyAdblock();
+}
+
+function applyAdblock() {
+  if (!blocker) return;
+  for (const ses of [session.defaultSession, incognitoSession()]) {
+    try {
+      if (settings.adblock !== false) blocker.enableBlockingInSession(ses);
+      else blocker.disableBlockingInSession(ses);
+    } catch { /* уже включено или выключено */ }
+  }
+  sendState();
+}
+
+function toggleAdblock() {
+  settings.adblock = settings.adblock === false;
+  writeJson('settings.json', settings);
+  applyAdblock();
+  activeTab()?.wc.reload();
+}
+
+function shieldState(t) {
+  const url = t ? displayUrl(t) : '';
+  const host = /^https?:/i.test(url) ? hostOf(url) : '';
+  return {
+    on: settings.adblock !== false && !!blocker,
+    ready: !!blocker,
+    host,
+    allowed: !!host && (settings.adblockAllow || []).includes(host),
+    count: t ? blockedOnPage.get(t.wc.id) || 0 : 0,
+  };
+}
+
+function toggleSiteAllowed(host) {
+  if (!host) return;
+  const list = settings.adblockAllow || (settings.adblockAllow = []);
+  const i = list.indexOf(host);
+  if (i >= 0) { list.splice(i, 1); blocker?.updateFromDiff({ removed: [allowFilter(host)] }); }
+  else { list.push(host); blocker?.updateFromDiff({ added: [allowFilter(host)] }); }
+  writeJson('settings.json', settings);
+  activeTab()?.wc.reload();
+}
+
+function showShieldMenu(x, y) {
+  const st = shieldState(activeTab());
+  const items = [];
+  if (!st.ready) items.push({ label: settings.adblock === false ? 'Блокировка выключена' : 'Списки блокировки загружаются…', enabled: false });
+  else {
+    items.push({ label: `Заблокировано на странице: ${st.count}`, enabled: false });
+    items.push({ label: `Всего заблокировано: ${(settings.adblockTotal || 0).toLocaleString('ru-RU')}`, enabled: false });
+  }
+  items.push({ type: 'separator' });
+  if (st.host) items.push({
+    label: `Блокировать на ${st.host}`, type: 'checkbox', checked: !st.allowed,
+    enabled: settings.adblock !== false, click: () => toggleSiteAllowed(st.host),
+  });
+  items.push({ label: 'Блокировка рекламы везде', type: 'checkbox', checked: settings.adblock !== false, click: toggleAdblock });
+  items.push({
+    label: 'Отклонять cookie автоматически', type: 'checkbox', checked: settings.cookieReject !== false,
+    click: () => { settings.cookieReject = settings.cookieReject === false; writeJson('settings.json', settings); },
+  });
+  popup(items, x, y);
 }
 
 // ───────────────────────────── Обновления ─────────────────────────────
@@ -879,6 +1024,7 @@ function handleShortcut(input) {
   if (ctrl && !alt) {
     switch (code) {
       case 'KeyT': shift ? reopenClosedTab() : newTabFocused(); return true;
+      case 'KeyN': if (shift) { newIncognitoTab(); return true; } return false;
       case 'KeyW': case 'F4': if (t) closeTab(t.id); return true;
       case 'KeyL': focusAddress(); return true;
       case 'KeyR': if (t) shift ? t.wc.reloadIgnoringCache() : t.wc.reload(); return true;
@@ -942,6 +1088,7 @@ const commands = {
   focusPage: () => activeTab()?.wc.focus(),
   resetZoom: () => zoom(activeTab(), 0),
   installUpdate: () => installUpdate(),
+  shieldMenu: (x, y) => showShieldMenu(x, y),
   toggleBookmark,
 
   openBookmark: (i, inNewTab) => {

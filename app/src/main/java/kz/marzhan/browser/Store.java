@@ -200,6 +200,31 @@ final class Store {
         prefs.edit().putBoolean("darkenSites", on).apply();
     }
 
+    boolean adblock() {
+        return prefs.getBoolean("adblock", true);
+    }
+
+    void setAdblock(boolean on) {
+        prefs.edit().putBoolean("adblock", on).apply();
+    }
+
+    boolean cookieReject() {
+        return prefs.getBoolean("cookieReject", true);
+    }
+
+    void setCookieReject(boolean on) {
+        prefs.edit().putBoolean("cookieReject", on).apply();
+    }
+
+    /** Сайты, на которых реклама разрешена. */
+    java.util.Set<String> adAllowed() {
+        return new java.util.HashSet<>(prefs.getStringSet("adAllow", new java.util.HashSet<>()));
+    }
+
+    void setAdAllowed(java.util.Set<String> hosts) {
+        prefs.edit().putStringSet("adAllow", new java.util.HashSet<>(hosts)).apply();
+    }
+
     boolean performance() {
         return prefs.getBoolean("performance", false);
     }

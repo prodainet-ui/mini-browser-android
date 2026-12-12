@@ -476,6 +476,15 @@ $('rain-on').addEventListener('change', e => { store.set('rain', e.target.checke
 $('rain-range').addEventListener('input', e => { applyRainIntensity(e.target.value); store.set('rainIntensity', Number(e.target.value)); });
 applyRainIntensity(store.get('rainIntensity', 50));
 
+// Вкладка инкогнито: напоминаем, что ничего не сохраняется
+if (location.hash === '#incognito') {
+  document.documentElement.classList.add('incognito');
+  const note = document.createElement('div');
+  note.id = 'incog-note';
+  note.innerHTML = '<b>Инкогнито</b> История, cookie и данные сайтов не сохранятся после закрытия всех вкладок инкогнито. Загруженные файлы и закладки останутся.';
+  document.querySelector('#hero').append(note);
+}
+
 applyTheme();
 renderThemePicker();
 applyRain();

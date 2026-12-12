@@ -46,3 +46,8 @@ android {
         abortOnError false
     }
 }
+
+dependencies {
+    // Отдельный профиль WebView для вкладок инкогнито (свои cookie и хранилище)
+    implementation 'androidx.webkit:webkit:1.12.1'
+}

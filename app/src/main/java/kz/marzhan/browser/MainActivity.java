@@ -35,6 +35,7 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebStorage;
 import android.webkit.WebView;
@@ -52,6 +53,10 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONObject;
+
+import androidx.webkit.ProfileStore;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 
 import java.net.URISyntaxException;
 import java.util.ArrayList;
@@ -72,7 +77,15 @@ public class MainActivity extends Activity {
         String pendingUrl;   // вкладка из прошлой сессии или выгруженная, загрузится при открытии
         boolean closed;
         long lastActive = System.currentTimeMillis();
+        boolean incognito;
+        volatile String pageHost;     // сайт открытой страницы — для блокировки рекламы
+        volatile int blocked;         // сколько запросов заблокировано на странице
     }
+
+    static final String INCOGNITO_PROFILE = "incognito";
+    private volatile boolean adblockOn = true;
+    private volatile java.util.Set<String> adAllowed = new java.util.HashSet<>();
+    private String cookieScript = "";
 
     private final List<Tab> tabs = new ArrayList<>();
     private Tab current;
@@ -164,6 +177,18 @@ public class MainActivity extends Activity {
         startedDark = isDark();
         setContentView(R.layout.activity_main);
         store = new Store(this);
+        adblockOn = store.adblock();
+        adAllowed = store.adAllowed();
+        AdBlock.load(this);
+        try (java.io.InputStream in = getAssets().open("start/cookie-reject.js")) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            cookieScript = out.toString("UTF-8");
+        } catch (Exception ignored) {
+        }
+        deleteIncognitoProfile();
 
         address = findViewById(R.id.address);
         progress = findViewById(R.id.progress);
@@ -272,6 +297,7 @@ public class MainActivity extends Activity {
         List<String> urls = new ArrayList<>();
         int active = 0;
         for (Tab t : tabs) {
+            if (t.incognito) continue;
             String u = t.pendingUrl != null ? t.pendingUrl : t.view.getUrl();
             if (u == null || u.isEmpty() || "about:blank".equals(u)) continue;
             if (t == current) active = urls.size();
@@ -285,7 +311,13 @@ public class MainActivity extends Activity {
     // ───────────────────────────── Вкладки ─────────────────────────────
 
     private Tab newTab(String url, boolean select) {
+        return newTab(url, select, false);
+    }
+
+    private Tab newTab(String url, boolean select, boolean incognito) {
         Tab tab = new Tab();
+        tab.incognito = incognito;
+        if (incognito) tab.title = "Инкогнито";
         tab.view = createWebView(tab);
         int index = current == null ? tabs.size() : tabs.indexOf(current) + 1;
         tabs.add(index, tab);
@@ -324,6 +356,11 @@ public class MainActivity extends Activity {
         webContainer.removeView(tab.view);
         tab.view.stopLoading();
         tab.view.destroy();
+        if (tab.incognito) {
+            boolean more = false;
+            for (Tab t : tabs) more |= t.incognito;
+            if (!more) idleHandler.postDelayed(this::deleteIncognitoProfile, 800);
+        }
         if (tabs.isEmpty()) {
             current = null;
             newTab(START_URL, true);
@@ -399,7 +436,9 @@ public class MainActivity extends Activity {
             title.setTypeface(Typeface.DEFAULT, t == current ? Typeface.BOLD : Typeface.NORMAL);
             TextView sub = new TextView(this);
             String u = t.pendingUrl != null ? t.pendingUrl : t.view.getUrl();
-            sub.setText(isStart(u) || u == null ? "Начальная страница" : Uri.parse(u).getHost());
+            String where = isStart(u) || u == null ? "Начальная страница" : Uri.parse(u).getHost();
+            sub.setText(t.incognito ? "Инкогнито · " + where : where);
+            if (t.incognito) title.setTextColor(getColor(R.color.incog));
             sub.setSingleLine(true);
             sub.setEllipsize(TextUtils.TruncateAt.END);
             sub.setTextColor(getColor(R.color.muted));
@@ -425,6 +464,10 @@ public class MainActivity extends Activity {
     @SuppressLint("SetJavaScriptEnabled")
     private WebView createWebView(Tab tab) {
         WebView wv = new WebView(this);
+        if (tab.incognito && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            ProfileStore.getInstance().getOrCreateProfile(INCOGNITO_PROFILE);
+            WebViewCompat.setProfile(wv, INCOGNITO_PROFILE);   // свои cookie, кэш и хранилище
+        }
         WebSettings s = wv.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -444,7 +487,7 @@ public class MainActivity extends Activity {
 
         wv.setWebViewClient(new PageClient(tab));
         wv.setWebChromeClient(new ChromeClient(tab));
-        wv.setDownloadListener((url, ua, disposition, mime, length) -> download(url, ua, disposition, mime));
+        wv.setDownloadListener((url, ua, disposition, mime, length) -> download(url, ua, disposition, mime, tab));
         wv.setFindListener((active, count, done) -> {
             if (tab == current && done) findCount.setText(count == 0 ? "0" : (active + 1) + " из " + count);
         });
@@ -489,14 +532,30 @@ public class MainActivity extends Activity {
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
             if (tab.pendingUrl != null) return;
+            tab.pageHost = hostOf(url);
+            tab.blocked = 0;
             tab.favicon = favicon;
             tab.progress = 0;
             if (tab == current) updateUi();
         }
 
         @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            if (!adblockOn || request.isForMainFrame()) return null;
+            String page = tab.pageHost;
+            if (page == null || adAllowed.contains(page)) return null;
+            if (!AdBlock.blocks(request.getUrl().getHost())) return null;
+            tab.blocked++;
+            return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
+        }
+
+        @Override
         public void onPageFinished(WebView view, String url) {
             if (tab.pendingUrl != null) return;
+            if (store.cookieReject() && !cookieScript.isEmpty() && url != null
+                    && (url.startsWith("http://") || url.startsWith("https://"))) {
+                view.evaluateJavascript(cookieScript, null);   // нажать «Отклонить все» в баннере cookie
+            }
             tab.progress = 100;
             String title = view.getTitle();
             if (title != null && !title.isEmpty() && !title.startsWith("file:")) tab.title = title;
@@ -510,7 +569,7 @@ public class MainActivity extends Activity {
         @Override
         public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
             if (tab.pendingUrl != null) return;
-            if (!isReload && url != null && (url.startsWith("http://") || url.startsWith("https://")))
+            if (!isReload && !tab.incognito && url != null && (url.startsWith("http://") || url.startsWith("https://")))
                 store.addHistory(url, view.getTitle());
             if (tab == current) updateUi();
         }
@@ -543,7 +602,7 @@ public class MainActivity extends Activity {
             if (title == null || title.isEmpty() || title.startsWith("file:")) return;
             tab.title = isStart(view.getUrl()) ? "Новая вкладка" : title;
             String url = view.getUrl();
-            if (url != null) store.updateHistoryTitle(url, title);
+            if (url != null && !tab.incognito) store.updateHistoryTitle(url, title);
         }
 
         @Override
@@ -670,7 +729,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void download(String url, String ua, String disposition, String mime) {
+    private void download(String url, String ua, String disposition, String mime, Tab tab) {
         if (!(url.startsWith("http://") || url.startsWith("https://"))) {
             toast("Этот файл нельзя скачать");
             return;
@@ -679,7 +738,11 @@ public class MainActivity extends Activity {
         try {
             DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
             if (mime != null) req.setMimeType(mime);
-            String cookies = CookieManager.getInstance().getCookie(url);
+            CookieManager cm = CookieManager.getInstance();
+            if (tab.incognito && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                cm = ProfileStore.getInstance().getOrCreateProfile(INCOGNITO_PROFILE).getCookieManager();
+            }
+            String cookies = cm.getCookie(url);
             if (cookies != null) req.addRequestHeader("Cookie", cookies);
             req.addRequestHeader("User-Agent", ua);
             req.setTitle(name);
@@ -765,6 +828,8 @@ public class MainActivity extends Activity {
     private void updateUi() {
         if (current == null) return;
         if (!address.hasFocus()) address.setText(displayUrl(current));
+        address.setBackgroundResource(current.incognito ? R.drawable.address_bg_incog : R.drawable.address_bg);
+        address.setHint(current.incognito ? "Инкогнито: поиск или адрес" : getString(R.string.address_hint));
         boolean back = current.view.canGoBack();
         boolean forward = current.view.canGoForward();
         backBtn.setEnabled(back);
@@ -788,7 +853,8 @@ public class MainActivity extends Activity {
 
     private static final int M_NEW_TAB = 1, M_BOOKMARK = 2, M_BOOKMARKS = 3, M_HISTORY = 4, M_FIND = 5,
             M_SHARE = 6, M_DESKTOP = 7, M_DOWNLOADS = 8, M_CLEAR = 9, M_ABOUT = 10,
-            M_THEME = 11, M_DARKEN = 12, M_UPDATE = 13, M_PERF = 14;
+            M_THEME = 11, M_DARKEN = 12, M_UPDATE = 13, M_PERF = 14,
+            M_INCOG = 15, M_ADBLOCK = 16, M_AD_SITE = 17, M_COOKIE = 18;
 
     private void showMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
@@ -796,6 +862,7 @@ public class MainActivity extends Activity {
         String url = current == null ? "" : displayUrl(current);
         boolean web = url.startsWith("http");
         m.add(0, M_NEW_TAB, 0, "Новая вкладка");
+        m.add(0, M_INCOG, 0, "Новая вкладка инкогнито");
         m.add(0, M_BOOKMARK, 1, store.bookmarkIndex(url) >= 0 ? "Удалить из закладок" : "Добавить в закладки")
                 .setEnabled(web);
         m.add(0, M_BOOKMARKS, 2, "Закладки");
@@ -805,6 +872,13 @@ public class MainActivity extends Activity {
         m.add(0, M_SHARE, 6, "Поделиться ссылкой").setEnabled(web);
         m.add(0, M_DESKTOP, 7, "Версия для ПК").setCheckable(true).setChecked(store.desktopMode());
         m.add(0, M_PERF, 7, "Производительный режим").setCheckable(true).setChecked(store.performance());
+        int blockedHere = current != null ? current.blocked : 0;
+        m.add(0, M_ADBLOCK, 6, adblockOn && web ? "Блокировка рекламы · на странице: " + blockedHere : "Блокировка рекламы")
+                .setCheckable(true).setChecked(adblockOn);
+        String site = current != null ? current.pageHost : null;
+        if (adblockOn && web && site != null)
+            m.add(0, M_AD_SITE, 6, "Блокировать на " + site).setCheckable(true).setChecked(!adAllowed.contains(site));
+        m.add(0, M_COOKIE, 6, "Отклонять cookie автоматически").setCheckable(true).setChecked(store.cookieReject());
         m.add(0, M_THEME, 7, "Тема оформления…");
         if (Build.VERSION.SDK_INT >= 33)
             m.add(0, M_DARKEN, 7, "Затемнять все сайты").setCheckable(true).setChecked(store.darkenSites());
@@ -822,6 +896,13 @@ public class MainActivity extends Activity {
                 case M_SHARE: share(url); break;
                 case M_DESKTOP: toggleDesktopMode(); break;
                 case M_PERF: togglePerformance(); break;
+                case M_INCOG: newIncognitoTab(); break;
+                case M_ADBLOCK: toggleAdblock(); break;
+                case M_AD_SITE: toggleSiteAllowed(); break;
+                case M_COOKIE:
+                    store.setCookieReject(!store.cookieReject());
+                    toast(store.cookieReject() ? "Баннеры cookie будут отклоняться автоматически" : "Автоотказ от cookie выключен");
+                    break;
                 case M_CLEAR: clearData(); break;
                 case M_ABOUT: showAbout(); break;
                 case M_UPDATE: updater.check(true); break;
@@ -936,6 +1017,53 @@ public class MainActivity extends Activity {
             idleHandler.postDelayed(this, 60 * 1000L);
         }
     };
+
+    // ───── Инкогнито ─────
+
+    private void newIncognitoTab() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            toast("Обновите «Android System WebView» в Play Маркете, чтобы вкладки инкогнито не делили cookie с обычными");
+        }
+        hideTabs();
+        newTab(START_URL + "#incognito", true, true);
+    }
+
+    /** Стирает cookie, кэш и данные сайтов, открытых в инкогнито. */
+    private void deleteIncognitoProfile() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) return;
+        try {
+            ProfileStore.getInstance().deleteProfile(INCOGNITO_PROFILE);
+        } catch (Exception ignored) {   // профиль ещё используется или его нет
+        }
+    }
+
+    // ───── Блокировка рекламы ─────
+
+    private static String hostOf(String url) {
+        if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return null;
+        String h = Uri.parse(url).getHost();
+        if (h == null) return null;
+        return h.startsWith("www.") ? h.substring(4) : h;
+    }
+
+    private void toggleAdblock() {
+        adblockOn = !adblockOn;
+        store.setAdblock(adblockOn);
+        if (current != null && current.pendingUrl == null) current.view.reload();
+        toast(adblockOn ? "Блокировка рекламы включена" : "Блокировка рекламы выключена");
+    }
+
+    private void toggleSiteAllowed() {
+        if (current == null || current.pageHost == null) return;
+        java.util.Set<String> set = new java.util.HashSet<>(adAllowed);
+        String site = current.pageHost;
+        boolean allow = !set.contains(site);
+        if (allow) set.add(site); else set.remove(site);
+        adAllowed = set;
+        store.setAdAllowed(set);
+        current.view.reload();
+        toast(allow ? "Реклама на " + site + " разрешена" : "Реклама на " + site + " блокируется");
+    }
 
     private void togglePerformance() {
         boolean on = !store.performance();

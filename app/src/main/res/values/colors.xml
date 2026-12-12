@@ -17,4 +17,6 @@
     <color name="tab_card_glass">#B8FFFFFF</color>
     <color name="tab_active_glass">#D9E8F0FE</color>
     <color name="glass_edge">#99FFFFFF</color>
+    <color name="incog">#7B4FD6</color>
+    <color name="incog_field">#EDE5FB</color>
 </resources>

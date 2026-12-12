@@ -1,7 +1,7 @@
 {
   "name": "minibrowser",
   "productName": "MiniBrowser",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "description": "Glassbrowser",
   "main": "main.js",
   "author": "Marzhan",
@@ -65,6 +65,7 @@
     ]
   },
   "dependencies": {
-    "electron-updater": "6.8.11"
+    "electron-updater": "6.8.11",
+    "@ghostery/adblocker-electron": "2.20.3"
   }
 }

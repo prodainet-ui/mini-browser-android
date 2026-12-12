@@ -4,6 +4,8 @@ const api = window.browser;
 const $ = id => document.getElementById(id);
 
 const ICONS = {
+  shield: '<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/>',
+  shieldOff: '<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path d="M5 5l14 14"/>',
   back: '<path d="M19 12H5M12 19l-7-7 7-7"/>',
   forward: '<path d="M5 12h14M12 5l7 7-7 7"/>',
   reload: '<path d="M20 12a8 8 0 1 1-2.6-5.9"/><path d="M20 4v5h-5"/>',
@@ -96,6 +98,23 @@ function render() {
   star.classList.toggle('on', !!state.bookmarked);
   star.title = state.bookmarked ? 'Удалить из закладок (Ctrl+D)' : 'Добавить в закладки (Ctrl+D)';
 
+  document.body.classList.toggle('incognito', !!state.incognito);
+  $('incog-chip').hidden = !state.incognito;
+
+  const sh = state.shield || {};
+  const shield = $('shield');
+  const shOn = sh.on && !sh.allowed;
+  shield.hidden = !sh.host;
+  shield.classList.toggle('off', !shOn);
+  const icoName = shOn ? 'shield' : 'shieldOff';
+  const ico = shield.querySelector('.shield-ico');
+  if (ico.dataset.icon !== icoName) { ico.dataset.icon = icoName; ico.innerHTML = svg(icoName); }
+  $('shield-count').textContent = shOn && sh.count ? (sh.count > 99 ? '99+' : String(sh.count)) : '';
+  shield.title = !sh.ready ? 'Блокировка рекламы: списки загружаются'
+    : !sh.on ? 'Блокировка рекламы выключена'
+    : sh.allowed ? `Реклама на ${sh.host} разрешена`
+    : `Заблокировано на странице: ${sh.count || 0}`;
+
   const zoom = $('zoom');
   zoom.hidden = state.zoom === 100;
   zoom.textContent = `${state.zoom}%`;
@@ -126,6 +145,7 @@ function renderTabs() {
     if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null);
 
     el.classList.toggle('active', t.id === state.activeId);
+    el.classList.toggle('incog', !!t.incognito);
     el.title = t.title;
     const title = el.querySelector('.title');
     if (title.textContent !== t.title) title.textContent = t.title;
@@ -179,6 +199,7 @@ $('reload').addEventListener('click', () => api.send(state?.loading ? 'stop' : '
 $('home').addEventListener('click', () => api.send('home'));
 $('star').addEventListener('click', () => api.send('toggleBookmark'));
 $('zoom').addEventListener('click', () => api.send('resetZoom'));
+$('shield').addEventListener('click', e => { const r = e.currentTarget.getBoundingClientRect(); api.send('shieldMenu', Math.round(r.left), Math.round(r.bottom + 2)); });
 $('menu').addEventListener('click', e => openPopup(e.currentTarget, 'menu'));
 $('downloads').addEventListener('click', e => openPopup(e.currentTarget, 'downloads'));
 $('update').addEventListener('click', () => api.send('installUpdate'));

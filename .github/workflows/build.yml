@@ -24,6 +24,14 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Список блокировки рекламы
+        run: |
+          # StevenBlack hosts: реклама, трекеры, вредоносные сайты. Если скачать не вышло — остаётся запасной список.
+          if curl -sSfL --retry 3 https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts -o hosts.raw; then
+            awk '$1=="0.0.0.0" && $2!="0.0.0.0" {print $2}' hosts.raw | sort -u > app/src/main/assets/adblock/hosts.txt
+          fi
+          wc -l app/src/main/assets/adblock/hosts.txt
+
       - name: Сборка
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
