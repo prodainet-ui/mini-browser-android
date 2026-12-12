@@ -69,8 +69,9 @@ public class MainActivity extends Activity {
         String title = "Новая вкладка";
         Bitmap favicon;
         int progress = 100;
-        String pendingUrl;   // вкладка из прошлой сессии, загрузится при открытии
+        String pendingUrl;   // вкладка из прошлой сессии или выгруженная, загрузится при открытии
         boolean closed;
+        long lastActive = System.currentTimeMillis();
     }
 
     private final List<Tab> tabs = new ArrayList<>();
@@ -237,6 +238,7 @@ public class MainActivity extends Activity {
         }
         handleIntent(getIntent());
         updater = new Updater(this);
+        idleHandler.postDelayed(idleCheck, 60 * 1000L);
         updater.check(false);
     }
 
@@ -299,7 +301,13 @@ public class MainActivity extends Activity {
     }
 
     private void selectTab(Tab tab) {
-        if (current != null && current != tab) closeFind();
+        if (current != null && current != tab) {
+            closeFind();
+            current.lastActive = System.currentTimeMillis();
+            if (store.performance()) current.view.onPause();   // фоновая вкладка не тратит процессор
+        }
+        tab.view.onResume();
+        tab.lastActive = System.currentTimeMillis();
         current = tab;
         webContainer.removeAllViews();
         webContainer.addView(tab.view, new FrameLayout.LayoutParams(
@@ -343,7 +351,7 @@ public class MainActivity extends Activity {
         address.clearFocus();
         renderTabs();
         // Android 12+: страница под списком вкладок размывается, список лежит на «матовом стекле»
-        if (Build.VERSION.SDK_INT >= 31) {
+        if (Build.VERSION.SDK_INT >= 31 && !store.performance()) {
             webContainer.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(
                     dp(22), dp(22), android.graphics.Shader.TileMode.CLAMP));
             tabsOverlay.setBackgroundColor(getColor(R.color.overlay_glass));
@@ -480,6 +488,7 @@ public class MainActivity extends Activity {
 
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            if (tab.pendingUrl != null) return;
             tab.favicon = favicon;
             tab.progress = 0;
             if (tab == current) updateUi();
@@ -487,6 +496,7 @@ public class MainActivity extends Activity {
 
         @Override
         public void onPageFinished(WebView view, String url) {
+            if (tab.pendingUrl != null) return;
             tab.progress = 100;
             String title = view.getTitle();
             if (title != null && !title.isEmpty() && !title.startsWith("file:")) tab.title = title;
@@ -499,6 +509,7 @@ public class MainActivity extends Activity {
 
         @Override
         public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
+            if (tab.pendingUrl != null) return;
             if (!isReload && url != null && (url.startsWith("http://") || url.startsWith("https://")))
                 store.addHistory(url, view.getTitle());
             if (tab == current) updateUi();
@@ -528,6 +539,7 @@ public class MainActivity extends Activity {
 
         @Override
         public void onReceivedTitle(WebView view, String title) {
+            if (tab.pendingUrl != null) return;
             if (title == null || title.isEmpty() || title.startsWith("file:")) return;
             tab.title = isStart(view.getUrl()) ? "Новая вкладка" : title;
             String url = view.getUrl();
@@ -536,6 +548,7 @@ public class MainActivity extends Activity {
 
         @Override
         public void onReceivedIcon(WebView view, Bitmap icon) {
+            if (tab.pendingUrl != null) return;
             tab.favicon = icon;
         }
 
@@ -683,7 +696,7 @@ public class MainActivity extends Activity {
     private void injectStartData(Tab tab) {
         String sites = store.topSites().toString();
         tab.view.evaluateJavascript(
-                "window.__mb=Object.assign(window.__mb||{},{topSites:" + sites + "});", null);
+                "window.__mb=Object.assign(window.__mb||{},{topSites:" + sites + ",perf:" + store.performance() + "});", null);
         Rates.fetch(json -> runOnUiThread(() -> {
             if (tab.closed || !isStart(tab.view.getUrl())) return;
             tab.view.evaluateJavascript(
@@ -775,7 +788,7 @@ public class MainActivity extends Activity {
 
     private static final int M_NEW_TAB = 1, M_BOOKMARK = 2, M_BOOKMARKS = 3, M_HISTORY = 4, M_FIND = 5,
             M_SHARE = 6, M_DESKTOP = 7, M_DOWNLOADS = 8, M_CLEAR = 9, M_ABOUT = 10,
-            M_THEME = 11, M_DARKEN = 12, M_UPDATE = 13;
+            M_THEME = 11, M_DARKEN = 12, M_UPDATE = 13, M_PERF = 14;
 
     private void showMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
@@ -791,6 +804,7 @@ public class MainActivity extends Activity {
         m.add(0, M_FIND, 5, "Найти на странице").setEnabled(web);
         m.add(0, M_SHARE, 6, "Поделиться ссылкой").setEnabled(web);
         m.add(0, M_DESKTOP, 7, "Версия для ПК").setCheckable(true).setChecked(store.desktopMode());
+        m.add(0, M_PERF, 7, "Производительный режим").setCheckable(true).setChecked(store.performance());
         m.add(0, M_THEME, 7, "Тема оформления…");
         if (Build.VERSION.SDK_INT >= 33)
             m.add(0, M_DARKEN, 7, "Затемнять все сайты").setCheckable(true).setChecked(store.darkenSites());
@@ -807,6 +821,7 @@ public class MainActivity extends Activity {
                 case M_FIND: openFind(); break;
                 case M_SHARE: share(url); break;
                 case M_DESKTOP: toggleDesktopMode(); break;
+                case M_PERF: togglePerformance(); break;
                 case M_CLEAR: clearData(); break;
                 case M_ABOUT: showAbout(); break;
                 case M_UPDATE: updater.check(true); break;
@@ -911,6 +926,44 @@ public class MainActivity extends Activity {
         startActivity(Intent.createChooser(send, "Поделиться ссылкой"));
     }
 
+    // ───── Производительный режим: без дождя, размытия и анимаций, фоновые вкладки на паузе ─────
+
+    private static final long UNLOAD_AFTER_MS = 10 * 60 * 1000L;
+    private final android.os.Handler idleHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable idleCheck = new Runnable() {
+        @Override public void run() {
+            unloadIdleTabs();
+            idleHandler.postDelayed(this, 60 * 1000L);
+        }
+    };
+
+    private void togglePerformance() {
+        boolean on = !store.performance();
+        store.setPerformance(on);
+        for (Tab t : tabs) {
+            if (t == current) continue;
+            if (on) t.view.onPause(); else t.view.onResume();
+        }
+        // открытые начальные страницы перерисуются в новом режиме
+        for (Tab t : tabs) if (t.pendingUrl == null && isStart(t.view.getUrl())) t.view.reload();
+        toast(on ? "Производительный режим включён: без дождя и размытия, фоновые вкладки на паузе"
+                 : "Производительный режим выключен");
+    }
+
+    /** Вкладки, которые не открывали больше 10 минут, выгружаются из памяти. */
+    private void unloadIdleTabs() {
+        if (!store.performance()) return;
+        long now = System.currentTimeMillis();
+        for (Tab t : tabs) {
+            if (t == current || t.pendingUrl != null || t.progress < 100) continue;
+            if (now - t.lastActive < UNLOAD_AFTER_MS) continue;
+            String url = t.view.getUrl();
+            if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) continue;
+            t.pendingUrl = url;
+            t.view.loadUrl("about:blank");
+        }
+    }
+
     private void toggleDesktopMode() {
         boolean on = !store.desktopMode();
         store.setDesktopMode(on);
@@ -999,6 +1052,7 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         for (Tab t : tabs) t.view.destroy();
         if (updater != null) updater.unregister();
+        idleHandler.removeCallbacks(idleCheck);
         super.onDestroy();
     }
 }

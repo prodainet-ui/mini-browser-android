@@ -200,6 +200,14 @@ final class Store {
         prefs.edit().putBoolean("darkenSites", on).apply();
     }
 
+    boolean performance() {
+        return prefs.getBoolean("performance", false);
+    }
+
+    void setPerformance(boolean on) {
+        prefs.edit().putBoolean("performance", on).apply();
+    }
+
     boolean desktopMode() {
         return prefs.getBoolean("desktopMode", false);
     }

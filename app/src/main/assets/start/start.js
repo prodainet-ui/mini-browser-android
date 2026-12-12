@@ -16,7 +16,7 @@ function androidBridge() {
       else setTimeout(check, 100);
     })();
   });
-  return { topSites: () => wait('topSites').then(x => x || []), rates: () => wait('rates') };
+  return { topSites: () => wait('topSites').then(x => x || []), rates: () => wait('rates'), perf: () => wait('perf').then(x => !!x) };
 }
 
 const store = {
