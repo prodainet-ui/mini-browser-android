@@ -293,7 +293,8 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 /* ─── Стеклянный интерфейс (Windows 11): сквозь прозрачные панели видно размытие Acrylic ─── */
 :root {
   --ga: .58;  /* непрозрачность панели, выбирается в меню «Прозрачность стекла» */
-  --glass-bar: rgba(255, 255, 255, var(--ga));
+  --glass-rgb: 255, 255, 255;  /* оттенок стеклянной панели, меняется цветовой темой */
+  --glass-bar: rgba(var(--glass-rgb), var(--ga));
   --glass-field: rgba(255, 255, 255, calc(var(--ga) + .04));
   --glass-field-focus: rgba(255, 255, 255, .92);
   --glass-hover: rgba(255, 255, 255, .38);
@@ -302,7 +303,8 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --glass-bar: rgba(48, 49, 54, var(--ga));
+    --glass-rgb: 48, 49, 54;
+    --glass-bar: rgba(var(--glass-rgb), var(--ga));
     --glass-field: rgba(20, 21, 24, calc(var(--ga) - .1));
     --glass-field-focus: rgba(20, 21, 24, .82);
     --glass-hover: rgba(255, 255, 255, .07);
@@ -440,3 +442,47 @@ body.incognito #omnibox { box-shadow: inset 0 0 0 1px var(--incog); }
 .tab.incog .title { color: var(--incog); }
 .tab.incog.active { box-shadow: inset 0 -2px 0 var(--incog); }
 .tab.incog:not(.active) { background: var(--incog-soft); }
+
+/* ─── Цветовые темы (меню → «Цветовая тема»). «Стандартная» — цвета выше ─── */
+html[data-palette="emerald"] {
+  --strip: #d4e8da; --bar: #f3faf5; --tab-hover: #e3f1e7; --field: #e6f2ea; --line: #cfe3d5;
+  --accent: #188038; --badge: #188038; --glass-rgb: 240, 250, 243;
+}
+html[data-palette="ocean"] {
+  --strip: #d2e7ea; --bar: #f2f9fa; --tab-hover: #e1f0f2; --field: #e3f1f3; --line: #cbe1e4;
+  --accent: #00838f; --badge: #00838f; --glass-rgb: 238, 248, 250;
+}
+html[data-palette="sunset"] {
+  --strip: #f3dccf; --bar: #fdf6f2; --tab-hover: #f8e8de; --field: #f8ebe3; --line: #ebd6c9;
+  --accent: #c5511a; --badge: #c5511a; --glass-rgb: 253, 243, 237;
+}
+html[data-palette="rose"] {
+  --strip: #f2d6e1; --bar: #fdf4f7; --tab-hover: #f8e4ec; --field: #f8e7ee; --line: #ead0db;
+  --accent: #c2185b; --badge: #c2185b; --glass-rgb: 253, 241, 246;
+}
+html[data-palette="graphite"] {
+  --strip: #d5d7da; --bar: #f6f7f8; --tab-hover: #e6e8ea; --field: #eceef0; --line: #d4d7da;
+  --accent: #3c4043; --badge: #3c4043; --glass-rgb: 246, 247, 248;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-palette="emerald"] {
+    --strip: #18201b; --bar: #26302a; --tab-hover: #212a24; --field: #18201b; --field-focus: #18201b; --line: #3a4a3f;
+    --accent: #81c995; --badge: #81c995; --glass-rgb: 38, 52, 43;
+  }
+  html[data-palette="ocean"] {
+    --strip: #162024; --bar: #243137; --tab-hover: #1f2a2f; --field: #162024; --field-focus: #162024; --line: #384a51;
+    --accent: #78d9ec; --badge: #78d9ec; --glass-rgb: 34, 50, 57;
+  }
+  html[data-palette="sunset"] {
+    --strip: #231b17; --bar: #352a24; --tab-hover: #2d241f; --field: #231b17; --field-focus: #231b17; --line: #4d3e35;
+    --accent: #fcad70; --badge: #fcad70; --glass-rgb: 56, 42, 34;
+  }
+  html[data-palette="rose"] {
+    --strip: #22191d; --bar: #34272d; --tab-hover: #2c2126; --field: #22191d; --field-focus: #22191d; --line: #4b3a42;
+    --accent: #f48fb1; --badge: #f48fb1; --glass-rgb: 54, 38, 46;
+  }
+  html[data-palette="graphite"] {
+    --strip: #1b1b1c; --bar: #2d2e30; --tab-hover: #262729; --field: #1b1b1c; --field-focus: #1b1b1c; --line: #444649;
+    --accent: #c4c7c5; --badge: #c4c7c5; --glass-rgb: 45, 46, 48;
+  }
+}

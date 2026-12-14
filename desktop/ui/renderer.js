@@ -47,6 +47,7 @@ api.on('glass', (on, alpha) => {
   document.body.classList.toggle('glass', !!on);
   if (typeof alpha === 'number') document.documentElement.style.setProperty('--ga', String(alpha));
 });
+api.on('palette', id => { document.documentElement.dataset.palette = id || 'default'; });
 api.on('bookmarks', list => { bookmarks = list || []; renamingIndex = null; renderBookmarks(); });
 api.on('focus-address', () => { dirty = false; address.focus(); address.select(); });
 api.on('find-open', () => {

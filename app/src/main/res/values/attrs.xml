@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Цвета, которые меняет цветовая тема (палитра). Значения — в themes.xml и palettes.xml -->
+    <attr name="gbBar" format="color" />
+    <attr name="gbField" format="color" />
+    <attr name="gbAccent" format="color" />
+    <attr name="gbOnAccent" format="color" />
+    <attr name="gbLine" format="color" />
+    <attr name="gbOverlay" format="color" />
+    <attr name="gbTabActive" format="color" />
+</resources>

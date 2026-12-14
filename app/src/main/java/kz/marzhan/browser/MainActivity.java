@@ -158,6 +158,45 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    // ───── Цветовая тема: оттенок панелей и цвет выделения (поверх светлой или тёмной темы) ─────
+
+    static final String[] PALETTE_IDS = {"default", "emerald", "ocean", "sunset", "rose", "graphite"};
+    static final String[] PALETTE_NAMES = {"Стандартная", "Изумруд", "Океан", "Закат", "Роза", "Графит"};
+    static final int[] PALETTE_STYLES = {0, R.style.Palette_Emerald, R.style.Palette_Ocean,
+            R.style.Palette_Sunset, R.style.Palette_Rose, R.style.Palette_Graphite};
+
+    /** Накладывает выбранную палитру на тему окна. Вызывается до создания интерфейса. */
+    private void applyPalette() {
+        int i = java.util.Arrays.asList(PALETTE_IDS).indexOf(Store.palette(this));
+        if (i > 0) getTheme().applyStyle(PALETTE_STYLES[i], true);
+    }
+
+    /** Цвет из текущей темы (с учётом палитры). */
+    private int themeColor(int attr) {
+        TypedValue v = new TypedValue();
+        getTheme().resolveAttribute(attr, v, true);
+        return v.resourceId != 0 ? getColor(v.resourceId) : v.data;
+    }
+
+    /** Тот же цвет, но полупрозрачный — для «матового стекла» списка вкладок. */
+    private static int withAlpha(int color, int alpha) {
+        return (color & 0x00FFFFFF) | (alpha << 24);
+    }
+
+    private void choosePalette() {
+        int checked = java.util.Arrays.asList(PALETTE_IDS).indexOf(Store.palette(this));
+        new AlertDialog.Builder(this)
+                .setTitle("Цветовая тема")
+                .setSingleChoiceItems(PALETTE_NAMES, Math.max(checked, 0), (d, which) -> {
+                    d.dismiss();
+                    if (PALETTE_IDS[which].equals(Store.palette(this))) return;
+                    store.setPalette(PALETTE_IDS[which]);
+                    recreate(); // вкладки сохранятся и откроются снова
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
     private void toggleDarkenSites() {
         boolean on = !store.darkenSites();
         store.setDarkenSites(on);
@@ -173,8 +212,13 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        applyPalette();
         super.onCreate(savedInstanceState);
         startedDark = isDark();
+        int bar = themeColor(R.attr.gbBar);
+        getWindow().setStatusBarColor(bar);
+        getWindow().setNavigationBarColor(bar);
+        getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bar));
         setContentView(R.layout.activity_main);
         store = new Store(this);
         adblockOn = store.adblock();
@@ -391,7 +435,7 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 31 && !store.performance()) {
             webContainer.setRenderEffect(android.graphics.RenderEffect.createBlurEffect(
                     dp(22), dp(22), android.graphics.Shader.TileMode.CLAMP));
-            tabsOverlay.setBackgroundColor(getColor(R.color.overlay_glass));
+            tabsOverlay.setBackgroundColor(withAlpha(themeColor(R.attr.gbOverlay), isDark() ? 0x99 : 0x8C));
         }
         tabsOverlay.setVisibility(View.VISIBLE);
     }
@@ -411,9 +455,11 @@ public class MainActivity extends Activity {
             row.setPadding(dp(14), dp(10), dp(4), dp(10));
             GradientDrawable bg = new GradientDrawable();
             bg.setCornerRadius(dp(14));
-            bg.setColor(getColor(t == current ? R.color.tab_active_glass : R.color.tab_card_glass));
+            bg.setColor(t == current
+                    ? withAlpha(themeColor(R.attr.gbTabActive), isDark() ? 0xB3 : 0xD9)
+                    : getColor(R.color.tab_card_glass));
             bg.setStroke(dp(1), getColor(R.color.glass_edge));
-            if (t == current) bg.setStroke(dp(2), getColor(R.color.accent));
+            if (t == current) bg.setStroke(dp(2), themeColor(R.attr.gbAccent));
             row.setBackground(bg);
             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -482,7 +528,7 @@ public class MainActivity extends Activity {
         if (defaultUserAgent == null) defaultUserAgent = s.getUserAgentString();
         s.setUserAgentString(userAgent(store.desktopMode()));
         applyDarkening(wv);
-        if (isDark()) wv.setBackgroundColor(getColor(R.color.bar));
+        if (isDark()) wv.setBackgroundColor(themeColor(R.attr.gbBar));
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true);
 
         wv.setWebViewClient(new PageClient(tab));
@@ -854,7 +900,7 @@ public class MainActivity extends Activity {
     private static final int M_NEW_TAB = 1, M_BOOKMARK = 2, M_BOOKMARKS = 3, M_HISTORY = 4, M_FIND = 5,
             M_SHARE = 6, M_DESKTOP = 7, M_DOWNLOADS = 8, M_CLEAR = 9, M_ABOUT = 10,
             M_THEME = 11, M_DARKEN = 12, M_UPDATE = 13, M_PERF = 14,
-            M_INCOG = 15, M_ADBLOCK = 16, M_AD_SITE = 17, M_COOKIE = 18;
+            M_INCOG = 15, M_ADBLOCK = 16, M_AD_SITE = 17, M_COOKIE = 18, M_PALETTE = 19;
 
     private void showMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
@@ -880,6 +926,7 @@ public class MainActivity extends Activity {
             m.add(0, M_AD_SITE, 6, "Блокировать на " + site).setCheckable(true).setChecked(!adAllowed.contains(site));
         m.add(0, M_COOKIE, 6, "Отклонять cookie автоматически").setCheckable(true).setChecked(store.cookieReject());
         m.add(0, M_THEME, 7, "Тема оформления…");
+        m.add(0, M_PALETTE, 7, "Цветовая тема…");
         if (Build.VERSION.SDK_INT >= 33)
             m.add(0, M_DARKEN, 7, "Затемнять все сайты").setCheckable(true).setChecked(store.darkenSites());
         m.add(0, M_CLEAR, 8, "Очистить данные браузера");
@@ -907,6 +954,7 @@ public class MainActivity extends Activity {
                 case M_ABOUT: showAbout(); break;
                 case M_UPDATE: updater.check(true); break;
                 case M_THEME: chooseTheme(); break;
+                case M_PALETTE: choosePalette(); break;
                 case M_DARKEN: toggleDarkenSites(); break;
                 default: return false;
             }

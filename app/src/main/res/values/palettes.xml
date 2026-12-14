@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Цветовые темы, светлый режим. Тёмный — в values-night/palettes.xml.
+         Применяются поверх AppTheme в MainActivity.onCreate. «Стандартная» — цвета из colors.xml. -->
+    <style name="Palette" />
+    <style name="Palette.Emerald">
+        <item name="gbBar">#F3FAF5</item>
+        <item name="gbField">#E6F2EA</item>
+        <item name="gbAccent">#188038</item>
+        <item name="gbOnAccent">#FFFFFF</item>
+        <item name="gbLine">#CFE3D5</item>
+        <item name="gbOverlay">#E6F2EA</item>
+        <item name="gbTabActive">#E6F4EA</item>
+    </style>
+    <style name="Palette.Ocean">
+        <item name="gbBar">#F2F9FA</item>
+        <item name="gbField">#E3F1F3</item>
+        <item name="gbAccent">#00838F</item>
+        <item name="gbOnAccent">#FFFFFF</item>
+        <item name="gbLine">#CBE1E4</item>
+        <item name="gbOverlay">#E3F1F3</item>
+        <item name="gbTabActive">#E0F4F6</item>
+    </style>
+    <style name="Palette.Sunset">
+        <item name="gbBar">#FDF6F2</item>
+        <item name="gbField">#F8EBE3</item>
+        <item name="gbAccent">#C5511A</item>
+        <item name="gbOnAccent">#FFFFFF</item>
+        <item name="gbLine">#EBD6C9</item>
+        <item name="gbOverlay">#F8EBE3</item>
+        <item name="gbTabActive">#FDE7DB</item>
+    </style>
+    <style name="Palette.Rose">
+        <item name="gbBar">#FDF4F7</item>
+        <item name="gbField">#F8E7EE</item>
+        <item name="gbAccent">#C2185B</item>
+        <item name="gbOnAccent">#FFFFFF</item>
+        <item name="gbLine">#EAD0DB</item>
+        <item name="gbOverlay">#F8E7EE</item>
+        <item name="gbTabActive">#FCE4EC</item>
+    </style>
+    <style name="Palette.Graphite">
+        <item name="gbBar">#F6F7F8</item>
+        <item name="gbField">#ECEEF0</item>
+        <item name="gbAccent">#3C4043</item>
+        <item name="gbOnAccent">#FFFFFF</item>
+        <item name="gbLine">#D4D7DA</item>
+        <item name="gbOverlay">#ECEEF0</item>
+        <item name="gbTabActive">#E8EAED</item>
+    </style>
+</resources>
