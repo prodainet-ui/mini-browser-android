@@ -445,6 +445,7 @@ function applyThemeColors() {
 const PALETTES = [
   ['default', 'Стандартная'], ['emerald', 'Изумруд'], ['ocean', 'Океан'],
   ['sunset', 'Закат'], ['rose', 'Роза'], ['graphite', 'Графит'],
+  ['aero', 'Frutiger Aero'],
 ];
 const palette = () => (PALETTES.some(([id]) => id === settings.palette) ? settings.palette : 'default');
 

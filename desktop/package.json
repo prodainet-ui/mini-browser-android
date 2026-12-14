@@ -1,7 +1,7 @@
 {
   "name": "minibrowser",
   "productName": "MiniBrowser",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "description": "Glassbrowser",
   "main": "main.js",
   "author": "Marzhan",

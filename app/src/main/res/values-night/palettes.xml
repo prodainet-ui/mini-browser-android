@@ -47,4 +47,18 @@
         <item name="gbOverlay">#141415</item>
         <item name="gbTabActive">#3A3B3D</item>
     </style>
+    <!-- Frutiger Aero, ночной вариант: глубокая вода, глянец и голубые блики -->
+    <style name="Palette.Aero">
+        <item name="gbBar">#0B2536</item>
+        <item name="gbField">#13304A</item>
+        <item name="gbAccent">#5CCBFF</item>
+        <item name="gbOnAccent">#06263A</item>
+        <item name="gbLine">#23506B</item>
+        <item name="gbOverlay">#071A27</item>
+        <item name="gbTabActive">#12405C</item>
+        <item name="gbTopBg">@drawable/aero_top</item>
+        <item name="gbBottomBg">@drawable/aero_bottom</item>
+        <item name="gbAddressBg">@drawable/aero_address</item>
+        <item name="gbPillBg">@drawable/aero_pill</item>
+    </style>
 </resources>

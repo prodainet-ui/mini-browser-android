@@ -8,4 +8,10 @@
     <attr name="gbLine" format="color" />
     <attr name="gbOverlay" format="color" />
     <attr name="gbTabActive" format="color" />
+    <!-- Фоны панелей и полей. Обычно однотонные (bar_bg, address_bg, pill_bg),
+         у темы Frutiger Aero — глянцевые градиенты aero_*.xml -->
+    <attr name="gbTopBg" format="reference" />
+    <attr name="gbBottomBg" format="reference" />
+    <attr name="gbAddressBg" format="reference" />
+    <attr name="gbPillBg" format="reference" />
 </resources>
