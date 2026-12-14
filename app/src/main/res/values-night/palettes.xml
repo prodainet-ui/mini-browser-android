@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Цветовые темы, тёмный режим -->
+    <style name="Palette" />
+    <style name="Palette.Emerald">
+        <item name="gbBar">#1B221E</item>
+        <item name="gbField">#2A332D</item>
+        <item name="gbAccent">#81C995</item>
+        <item name="gbOnAccent">#202124</item>
+        <item name="gbLine">#3A4A3F</item>
+        <item name="gbOverlay">#121714</item>
+        <item name="gbTabActive">#243A2B</item>
+    </style>
+    <style name="Palette.Ocean">
+        <item name="gbBar">#192226</item>
+        <item name="gbField">#29343A</item>
+        <item name="gbAccent">#78D9EC</item>
+        <item name="gbOnAccent">#202124</item>
+        <item name="gbLine">#384A51</item>
+        <item name="gbOverlay">#111719</item>
+        <item name="gbTabActive">#213A41</item>
+    </style>
+    <style name="Palette.Sunset">
+        <item name="gbBar">#241C18</item>
+        <item name="gbField">#362C26</item>
+        <item name="gbAccent">#FCAD70</item>
+        <item name="gbOnAccent">#202124</item>
+        <item name="gbLine">#4D3E35</item>
+        <item name="gbOverlay">#181210</item>
+        <item name="gbTabActive">#44301F</item>
+    </style>
+    <style name="Palette.Rose">
+        <item name="gbBar">#231A1E</item>
+        <item name="gbField">#352A2F</item>
+        <item name="gbAccent">#F48FB1</item>
+        <item name="gbOnAccent">#202124</item>
+        <item name="gbLine">#4B3A42</item>
+        <item name="gbOverlay">#171113</item>
+        <item name="gbTabActive">#432A35</item>
+    </style>
+    <style name="Palette.Graphite">
+        <item name="gbBar">#1E1F20</item>
+        <item name="gbField">#2F3032</item>
+        <item name="gbAccent">#C4C7C5</item>
+        <item name="gbOnAccent">#202124</item>
+        <item name="gbLine">#444649</item>
+        <item name="gbOverlay">#141415</item>
+        <item name="gbTabActive">#3A3B3D</item>
+    </style>
+</resources>

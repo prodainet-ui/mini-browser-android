@@ -192,6 +192,15 @@ final class Store {
         prefs.edit().putString("theme", theme).commit(); // commit: сразу после этого окно пересоздаётся
     }
 
+    /** default | emerald | ocean | sunset | rose | graphite */
+    static String palette(Context context) {
+        return context.getSharedPreferences("mb", Context.MODE_PRIVATE).getString("palette", "default");
+    }
+
+    void setPalette(String palette) {
+        prefs.edit().putString("palette", palette).commit(); // commit: сразу после этого окно пересоздаётся
+    }
+
     boolean darkenSites() {
         return prefs.getBoolean("darkenSites", false);
     }

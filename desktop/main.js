@@ -101,7 +101,7 @@ function savedBoundsAreVisible(b) {
 function start() {
   Menu.setApplicationMenu(null);
   bookmarks = readJson('bookmarks.json', []);
-  settings = { theme: 'system', glass: true, glassAlpha: 0.58, performance: false, adblock: true, adblockAllow: [], cookieReject: true, ...readJson('settings.json', {}) };
+  settings = { theme: 'system', palette: 'default', glass: true, material: 'acrylic', glassAlpha: 0.58, performance: false, adblock: true, adblockAllow: [], cookieReject: true, ...readJson('settings.json', {}) };
   nativeTheme.themeSource = ['light', 'dark'].includes(settings.theme) ? settings.theme : 'system';
   nativeTheme.on('updated', applyThemeColors);
   history = readJson('history.json', []);
@@ -128,7 +128,7 @@ function start() {
   win.contentView.addChildView(chrome);
   applyGlass();
   chrome.webContents.loadFile(path.join(__dirname, 'ui', 'index.html'));
-  chrome.webContents.on('did-finish-load', () => { chromeSend('glass', glassOn(), settings.glassAlpha); chromeSend('perf', !!settings.performance); chromeSend('bookmarks', bookmarks); sendState(); });
+  chrome.webContents.on('did-finish-load', () => { chromeSend('glass', glassOn(), settings.glassAlpha); chromeSend('palette', palette()); chromeSend('perf', !!settings.performance); chromeSend('bookmarks', bookmarks); sendState(); });
   chrome.webContents.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
 
   for (const ev of ['resize', 'maximize', 'unmaximize', 'restore', 'enter-full-screen'])
@@ -440,14 +440,33 @@ function applyThemeColors() {
   for (const t of tabs) t.view.setBackgroundColor(pageBackground());
 }
 
-// ───── Стеклянный интерфейс: панель браузера прозрачная, под ней размытие Acrylic ─────
+// ───── Цветовые темы: оттенок панелей и цвет выделения, для светлого и тёмного режима ─────
 
+const PALETTES = [
+  ['default', 'Стандартная'], ['emerald', 'Изумруд'], ['ocean', 'Океан'],
+  ['sunset', 'Закат'], ['rose', 'Роза'], ['graphite', 'Графит'],
+];
+const palette = () => (PALETTES.some(([id]) => id === settings.palette) ? settings.palette : 'default');
+
+function setPalette(id) {
+  settings.palette = id;
+  writeJson('settings.json', settings);
+  chromeSend('palette', palette());
+}
+
+// ───── Стеклянный интерфейс: панель браузера прозрачная, под ней материал Windows 11 ─────
+// Acrylic — размытие того, что под окном; Mica — мягкий цвет обоев; Mica Alt — то же, насыщеннее.
+
+const MATERIALS = [
+  ['acrylic', 'Acrylic — размытие'], ['mica', 'Mica — цвет обоев'], ['tabbed', 'Mica Alt — насыщенный цвет обоев'],
+];
 const glassOn = () => GLASS_SUPPORTED && settings.glass !== false && !settings.performance;
+const material = () => (MATERIALS.some(([id]) => id === settings.material) ? settings.material : 'acrylic');
 
 function applyGlass() {
   if (!win) return;
   const on = glassOn();
-  try { if (GLASS_SUPPORTED) win.setBackgroundMaterial(on ? 'acrylic' : 'none'); } catch { /* нет поддержки */ }
+  try { if (GLASS_SUPPORTED) win.setBackgroundMaterial(on ? material() : 'none'); } catch { /* нет поддержки */ }
   win.setBackgroundColor(on ? '#00000000' : pageBackground());
   chrome.setBackgroundColor(on ? '#00000000' : pageBackground());
   chromeSend('glass', on, settings.glassAlpha);
@@ -490,8 +509,9 @@ function setGlassAlpha(alpha) {
   chromeSend('glass', glassOn(), alpha);
 }
 
-function toggleGlass() {
-  settings.glass = !glassOn();
+function setMaterial(id) {
+  settings.glass = id !== 'none';
+  if (id !== 'none') settings.material = id;
   writeJson('settings.json', settings);
   applyGlass();
 }
@@ -736,8 +756,17 @@ function mainMenuTemplate() {
       ].map(([id, label]) => ({ label, type: 'radio', checked: settings.theme === id, click: () => setTheme(id) })),
     },
     {
+      label: 'Цветовая тема', submenu: PALETTES.map(([id, label]) => ({
+        label, type: 'radio', checked: palette() === id, click: () => setPalette(id),
+      })),
+    },
+    {
       label: GLASS_SUPPORTED ? 'Стеклянный интерфейс' : 'Стеклянный интерфейс (нужна Windows 11)',
-      type: 'checkbox', checked: glassOn(), enabled: GLASS_SUPPORTED, click: toggleGlass,
+      enabled: GLASS_SUPPORTED && !settings.performance, submenu: [
+        ...MATERIALS.map(([id, label]) => ({ label, type: 'radio', checked: glassOn() && material() === id, click: () => setMaterial(id) })),
+        { type: 'separator' },
+        { label: 'Без стекла', type: 'radio', checked: !glassOn(), click: () => setMaterial('none') },
+      ],
     },
     {
       label: 'Блокировка рекламы', type: 'checkbox', checked: settings.adblock !== false, click: toggleAdblock,
