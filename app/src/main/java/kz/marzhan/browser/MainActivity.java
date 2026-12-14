@@ -160,10 +160,10 @@ public class MainActivity extends Activity {
 
     // ───── Цветовая тема: оттенок панелей и цвет выделения (поверх светлой или тёмной темы) ─────
 
-    static final String[] PALETTE_IDS = {"default", "emerald", "ocean", "sunset", "rose", "graphite"};
-    static final String[] PALETTE_NAMES = {"Стандартная", "Изумруд", "Океан", "Закат", "Роза", "Графит"};
+    static final String[] PALETTE_IDS = {"default", "emerald", "ocean", "sunset", "rose", "graphite", "aero"};
+    static final String[] PALETTE_NAMES = {"Стандартная", "Изумруд", "Океан", "Закат", "Роза", "Графит", "Frutiger Aero"};
     static final int[] PALETTE_STYLES = {0, R.style.Palette_Emerald, R.style.Palette_Ocean,
-            R.style.Palette_Sunset, R.style.Palette_Rose, R.style.Palette_Graphite};
+            R.style.Palette_Sunset, R.style.Palette_Rose, R.style.Palette_Graphite, R.style.Palette_Aero};
 
     /** Накладывает выбранную палитру на тему окна. Вызывается до создания интерфейса. */
     private void applyPalette() {
@@ -176,6 +176,13 @@ public class MainActivity extends Activity {
         TypedValue v = new TypedValue();
         getTheme().resolveAttribute(attr, v, true);
         return v.resourceId != 0 ? getColor(v.resourceId) : v.data;
+    }
+
+    /** Ресурс (например, фон-drawable) из текущей темы (с учётом палитры). */
+    private int themeRes(int attr) {
+        TypedValue v = new TypedValue();
+        getTheme().resolveAttribute(attr, v, true);
+        return v.resourceId;
     }
 
     /** Тот же цвет, но полупрозрачный — для «матового стекла» списка вкладок. */
@@ -874,7 +881,7 @@ public class MainActivity extends Activity {
     private void updateUi() {
         if (current == null) return;
         if (!address.hasFocus()) address.setText(displayUrl(current));
-        address.setBackgroundResource(current.incognito ? R.drawable.address_bg_incog : R.drawable.address_bg);
+        address.setBackgroundResource(current.incognito ? R.drawable.address_bg_incog : themeRes(R.attr.gbAddressBg));
         address.setHint(current.incognito ? "Инкогнито: поиск или адрес" : getString(R.string.address_hint));
         boolean back = current.view.canGoBack();
         boolean forward = current.view.canGoForward();

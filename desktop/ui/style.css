@@ -486,3 +486,156 @@ html[data-palette="graphite"] {
     --accent: #c4c7c5; --badge: #c4c7c5; --glass-rgb: 45, 46, 48;
   }
 }
+
+/* ─── Frutiger Aero: небо и вода, глянцевые панели, пузырьки и свежая зелень ───
+   Всё нарисовано градиентами CSS, без картинок. Светлый вариант — дневное небо,
+   тёмный — глубокая вода с голубыми бликами. */
+html[data-palette="aero"] {
+  --strip: #bfe5f8; --bar: #eef9ff; --tab-hover: #d8f0fc; --field: #ffffff; --field-focus: #ffffff;
+  --text: #0f2a3d; --muted: #4a6b80; --line: #a9d8ee;
+  --hover: rgba(26, 143, 216, .12); --press: rgba(26, 143, 216, .22);
+  --accent: #1a8fd8; --badge: #3fae49; --glass-rgb: 226, 245, 255;
+  /* Небо полосы вкладок и глянцевый блик с чёткой границей посередине — главный приём стиля */
+  --aero-sky: linear-gradient(180deg, #e6f7ff 0%, #c4e8fa 55%, #a6dbf5 100%);
+  --aero-gloss: linear-gradient(180deg, rgba(255, 255, 255, .85) 0%, rgba(255, 255, 255, .35) 49%, rgba(255, 255, 255, 0) 50%);
+  --aero-bubble: rgba(255, 255, 255, .75);
+  --aero-bubble-core: rgba(255, 255, 255, .18);
+  --aero-grass: linear-gradient(90deg, #8ad85a, #3fae49 45%, #1fa3c9);
+  --aero-tab: linear-gradient(180deg, #ffffff 0%, #f6fcff 50%, #eef9ff 100%);
+  --aero-nav: linear-gradient(180deg, #f8fdff 0%, #eef9ff 100%);
+  --aero-field: linear-gradient(180deg, #ffffff 0%, #f0f9fe 100%);
+  --aero-field-edge: #9fd2ee;
+  --aero-shade: rgba(16, 110, 170, .28);
+  --aero-btn: radial-gradient(circle at 50% 28%, rgba(255, 255, 255, .95) 0%, rgba(180, 228, 250, .75) 55%, rgba(110, 195, 238, .55) 100%);
+  --aero-btn-rim: rgba(255, 255, 255, .85);
+  --aero-aqua: linear-gradient(180deg, #8adcfb 0%, #3fb4ec 49%, #1a8fd8 50%, #2aa6e6 100%);
+  --aero-leaf: linear-gradient(180deg, #a6e680 0%, #5cc04a 49%, #3fae49 50%, #52bd52 100%);
+}
+@media (prefers-color-scheme: dark) {
+  html[data-palette="aero"] {
+    --strip: #0d2a3e; --bar: #12344c; --tab-hover: #173f5a; --field: #0b2233; --field-focus: #0b2233;
+    --text: #e6f4fb; --muted: #93b8cc; --line: #23506b;
+    --hover: rgba(92, 203, 255, .12); --press: rgba(92, 203, 255, .22);
+    --accent: #5ccbff; --badge: #7ed957; --glass-rgb: 18, 52, 76;
+    --aero-sky: linear-gradient(180deg, #1a5578 0%, #113a56 55%, #0b2a40 100%);
+    --aero-gloss: linear-gradient(180deg, rgba(255, 255, 255, .22) 0%, rgba(255, 255, 255, .06) 49%, rgba(255, 255, 255, 0) 50%);
+    --aero-bubble: rgba(160, 225, 255, .4);
+    --aero-bubble-core: rgba(160, 225, 255, .08);
+    --aero-grass: linear-gradient(90deg, #5fb83a, #2e8f3f 45%, #1a86a8);
+    --aero-tab: linear-gradient(180deg, #1f4f6e 0%, #17405b 50%, #12344c 100%);
+    --aero-nav: linear-gradient(180deg, #15394f 0%, #12344c 100%);
+    --aero-field: linear-gradient(180deg, #0a1f2e 0%, #0e2a3d 100%);
+    --aero-field-edge: #2e6e93;
+    --aero-shade: rgba(0, 0, 0, .45);
+    --aero-btn: radial-gradient(circle at 50% 28%, rgba(190, 235, 255, .35) 0%, rgba(92, 203, 255, .18) 55%, rgba(92, 203, 255, .08) 100%);
+    --aero-btn-rim: rgba(160, 225, 255, .3);
+    --aero-aqua: linear-gradient(180deg, #b0e9ff 0%, #6fd2ff 49%, #3cb8f0 50%, #5ccbff 100%);
+    --aero-leaf: linear-gradient(180deg, #b4ec92 0%, #7ed957 49%, #5fc23f 50%, #72d150 100%);
+  }
+}
+
+/* Полоса вкладок: небо, блик и три пузырька у правого края */
+html[data-palette="aero"] #tabstrip,
+html[data-palette="aero"] body.glass #tabstrip {
+  background:
+    radial-gradient(circle at 58% 34%, var(--aero-bubble-core) 0 6px, var(--aero-bubble) 7px, transparent 8.5px),
+    radial-gradient(circle at 63% 66%, var(--aero-bubble-core) 0 3px, var(--aero-bubble) 4px, transparent 5.5px),
+    radial-gradient(circle at 67% 28%, var(--aero-bubble-core) 0 2px, var(--aero-bubble) 3px, transparent 4.5px),
+    var(--aero-gloss),
+    var(--aero-sky);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .9);
+}
+html[data-palette="aero"] .tab.active,
+html[data-palette="aero"] body.glass .tab.active {
+  background: var(--aero-tab);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, .95),
+    inset 1px 0 0 rgba(255, 255, 255, .6),
+    inset -1px 0 0 rgba(255, 255, 255, .6),
+    0 -3px 10px -4px var(--aero-shade);
+}
+html[data-palette="aero"] .tab:not(.active):hover,
+html[data-palette="aero"] body.glass .tab:not(.active):hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .6), rgba(255, 255, 255, .15));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .8);
+}
+
+/* Адресная строка и панель закладок: светлый глянец, снизу — тонкая «травяная» полоска */
+html[data-palette="aero"] #nav { background: var(--aero-nav); }
+html[data-palette="aero"] #bookmarks,
+html[data-palette="aero"] #findbar {
+  background: var(--aero-grass) bottom / 100% 2px no-repeat, var(--bar);
+  border-bottom-color: transparent;
+}
+
+/* Поле адреса — глянцевая капсула с голубой кромкой и мягким свечением в фокусе */
+html[data-palette="aero"] #omnibox,
+html[data-palette="aero"] body.glass #omnibox {
+  background: var(--aero-field);
+  border: 1px solid var(--aero-field-edge);
+  padding: 0 5px 0 11px;
+  box-shadow: inset 0 1px 2px var(--aero-shade), 0 1px 0 rgba(255, 255, 255, .7);
+}
+html[data-palette="aero"] #omnibox:focus-within,
+html[data-palette="aero"] body.glass #omnibox:focus-within {
+  border-color: var(--accent);
+  box-shadow: inset 0 1px 2px var(--aero-shade), 0 0 0 3px rgba(26, 143, 216, .22), 0 0 10px rgba(92, 203, 255, .45);
+}
+html[data-palette="aero"] #find-input,
+html[data-palette="aero"] body.glass #find-input {
+  background: var(--aero-field);
+  border-color: var(--aero-field-edge);
+  box-shadow: inset 0 1px 2px var(--aero-shade);
+}
+html[data-palette="aero"] #find-input:focus { border-color: var(--accent); }
+
+/* Кнопки при наведении — прозрачные «пузыри» с бликом */
+html[data-palette="aero"] .icon:hover:not(:disabled) {
+  background: var(--aero-btn);
+  box-shadow: inset 0 0 0 1px var(--aero-btn-rim), 0 1px 3px var(--aero-shade);
+  color: var(--text);
+}
+html[data-palette="aero"] .icon:active:not(:disabled) { filter: brightness(.94); }
+html[data-palette="aero"] .bm:hover {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .85), rgba(190, 230, 250, .55));
+  box-shadow: inset 0 0 0 1px var(--aero-btn-rim);
+}
+
+/* Кнопка «Обновить» — аква-капсула, значок загрузок — зелёная капля */
+html[data-palette="aero"] .pill.accent,
+html[data-palette="aero"] .pill.accent:hover {
+  background: var(--aero-aqua);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .7), 0 1px 3px var(--aero-shade);
+  text-shadow: 0 1px 1px rgba(0, 60, 110, .35);
+}
+html[data-palette="aero"] #dl-badge { background: var(--aero-leaf); box-shadow: 0 1px 2px var(--aero-shade); }
+html[data-palette="aero"] .spinner { border-color: rgba(26, 143, 216, .2); border-top-color: var(--badge); }
+
+/* Стеклянный режим: панели полупрозрачные, но с тем же глянцем и голубым оттенком */
+html[data-palette="aero"] body.glass #nav {
+  background: linear-gradient(180deg, rgba(255, 255, 255, .35), transparent 60%), var(--glass-bar);
+}
+html[data-palette="aero"] body.glass #bookmarks,
+html[data-palette="aero"] body.glass #findbar {
+  background: var(--aero-grass) bottom / 100% 2px no-repeat, var(--glass-bar);
+}
+@media (prefers-color-scheme: dark) {
+  html[data-palette="aero"] body.glass #nav {
+    background: linear-gradient(180deg, rgba(160, 225, 255, .08), transparent 60%), var(--glass-bar);
+  }
+  html[data-palette="aero"] .tab:not(.active):hover,
+  html[data-palette="aero"] body.glass .tab:not(.active):hover {
+    background: linear-gradient(180deg, rgba(160, 225, 255, .16), rgba(160, 225, 255, .03));
+    box-shadow: inset 0 1px 0 rgba(160, 225, 255, .25);
+  }
+  html[data-palette="aero"] .tab.active,
+  html[data-palette="aero"] body.glass .tab.active {
+    box-shadow: inset 0 1px 0 rgba(160, 225, 255, .35), 0 -3px 10px -4px var(--aero-shade);
+  }
+  html[data-palette="aero"] #tabstrip,
+  html[data-palette="aero"] body.glass #tabstrip { box-shadow: inset 0 1px 0 rgba(160, 225, 255, .25); }
+  html[data-palette="aero"] .bm:hover {
+    background: linear-gradient(180deg, rgba(160, 225, 255, .18), rgba(160, 225, 255, .05));
+  }
+  html[data-palette="aero"] .pill.accent, html[data-palette="aero"] .pill.accent:hover { text-shadow: none; }
+}

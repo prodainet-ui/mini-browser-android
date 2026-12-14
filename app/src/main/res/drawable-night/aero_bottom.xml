@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Frutiger Aero: нижняя панель — тонкая «травяная» полоска сверху, глянец и небесный градиент -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient android:angle="270" android:startColor="#164A6B" android:endColor="#0B2536" />
+        </shape>
+    </item>
+    <item android:gravity="top|fill_horizontal" android:height="28dp">
+        <shape android:shape="rectangle">
+            <gradient android:angle="270" android:startColor="#38FFFFFF" android:endColor="#05FFFFFF" />
+        </shape>
+    </item>
+    <item android:gravity="top|fill_horizontal" android:height="2dp">
+        <shape android:shape="rectangle">
+            <gradient android:angle="0" android:startColor="#5FB83A" android:centerColor="#2E8F3F" android:endColor="#1A86A8" />
+        </shape>
+    </item>
+</layer-list>

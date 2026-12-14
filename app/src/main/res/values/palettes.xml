@@ -48,4 +48,18 @@
         <item name="gbOverlay">#ECEEF0</item>
         <item name="gbTabActive">#E8EAED</item>
     </style>
+    <!-- Frutiger Aero: небо и вода, глянцевые панели, свежая зелень. Фоны — drawable/aero_*.xml -->
+    <style name="Palette.Aero">
+        <item name="gbBar">#EAF8FF</item>
+        <item name="gbField">#FFFFFF</item>
+        <item name="gbAccent">#1A8FD8</item>
+        <item name="gbOnAccent">#FFFFFF</item>
+        <item name="gbLine">#9FD4EE</item>
+        <item name="gbOverlay">#DDF1FB</item>
+        <item name="gbTabActive">#D3EEFB</item>
+        <item name="gbTopBg">@drawable/aero_top</item>
+        <item name="gbBottomBg">@drawable/aero_bottom</item>
+        <item name="gbAddressBg">@drawable/aero_address</item>
+        <item name="gbPillBg">@drawable/aero_pill</item>
+    </style>
 </resources>

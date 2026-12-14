@@ -15,5 +15,9 @@
         <item name="gbLine">@color/line</item>
         <item name="gbOverlay">@color/overlay</item>
         <item name="gbTabActive">@color/tab_active</item>
+        <item name="gbTopBg">@drawable/bar_bg</item>
+        <item name="gbBottomBg">@drawable/bar_bg</item>
+        <item name="gbAddressBg">@drawable/address_bg</item>
+        <item name="gbPillBg">@drawable/pill_bg</item>
     </style>
 </resources>
