@@ -36,6 +36,58 @@ const SETS = [
     { fill: ['#1b2a4a', '#0d1630', '#060a18'], edge: '#04121a', rim: '#3cf0ff', gloss: 0.3, line: '#3cf0ff', glow: '#3cf0ff' }],
 ];
 
+// «Игроки 1–4»: указывающая рука с номером игрока на тыльной стороне ладони.
+// Обычный курсор — белая рука с цветной обводкой, над ссылками — рука, залитая цветом игрока.
+const PLAYERS = [
+  ['player1', 'Игрок 1', 'Рука с номером 1, синяя', { n: 1, color: '#1e88e5', deep: '#0b4f9c', light: '#bfe1ff', ink: '#ffffff' }],
+  ['player2', 'Игрок 2', 'Рука с номером 2, красная', { n: 2, color: '#e53935', deep: '#8e1414', light: '#ffd0cf', ink: '#ffffff' }],
+  ['player3', 'Игрок 3', 'Рука с номером 3, зелёная', { n: 3, color: '#43a047', deep: '#1b5e20', light: '#cdf0c9', ink: '#ffffff' }],
+  ['player4', 'Игрок 4', 'Рука с номером 4, жёлтая', { n: 4, color: '#fbc02d', deep: '#8a5a00', light: '#fff1b8', ink: '#5d3f00' }],
+];
+
+// Цифры нарисованы линиями в рамке 5×9
+const DIGITS = {
+  1: 'M1 2L3 0V9',
+  2: 'M0 2.2C0 .8 1.1 0 2.5 0S5 .9 5 2.3C5 4.4 0 6 0 9H5',
+  3: 'M0 0H5L2.2 3.6C4 3.6 5 4.8 5 6.3 5 7.9 3.8 9 2.4 9 1.3 9 .4 8.5 0 7.6',
+  4: 'M3.8 9V0L0 6.2H5.2',
+};
+
+function badge(p, fill, ink) {
+  return `<circle cx="18.6" cy="22.4" r="5.6" fill="${fill}" stroke="#fff" stroke-width="1.1"/>`
+    + `<path d="${DIGITS[p.n]}" transform="translate(16.4 18.5) scale(.86)" fill="none" stroke="${ink}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>`;
+}
+
+function playerHand(p, filled) {
+  const grad = filled ? [p.light, p.color, p.deep] : ['#ffffff', '#f3f6f9', '#d5dde6'];
+  const fill = '<defs>'
+    + `<linearGradient id="f" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="${grad[0]}"/><stop offset=".5" stop-color="${grad[1]}"/><stop offset="1" stop-color="${grad[2]}"/></linearGradient>`
+    + '<linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>'
+    + `<clipPath id="c">${HAND}</clipPath></defs>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">${fill}`
+    + `<g transform="translate(1 1.2)" fill="#000" opacity=".25">${HAND}</g>`
+    + `<g fill="${p.deep}" stroke="${filled ? p.deep : p.color}" stroke-width="3" stroke-linejoin="round">${HAND}</g>`
+    + `<g fill="url(#f)">${HAND}</g>`
+    + `<path d="M15 15.6V18M19.1 15.6V18.5M23.1 16.6V19.5" fill="none" stroke="${filled ? p.deep : '#9aa7b4'}" stroke-width=".8" stroke-linecap="round" opacity=".7"/>`
+    + `<g clip-path="url(#c)"><rect width="32" height="12" fill="url(#g)" opacity="${filled ? 0.55 : 0.8}"/></g>`
+    + (filled ? badge(p, '#ffffff', p.deep) : badge(p, p.color, p.ink))
+    + '</svg>';
+}
+
+function playerText(p) {
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">`
+    + `<path d="${IBEAM}" fill="none" stroke="#fff" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>`
+    + `<path d="${IBEAM}" fill="none" stroke="${p.color === '#fbc02d' ? p.deep : p.color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`
+    + '</svg>';
+}
+
+const buildPlayer = ([id, label, hint, p]) => ({
+  id, label, hint,
+  arrow: { svg: playerHand(p, false), hot: [12, 2], fallback: 'default' },
+  hand: { svg: playerHand(p, true), hot: [12, 2], fallback: 'pointer' },
+  text: { svg: playerText(p), hot: [16, 16], fallback: 'text' },
+});
+
 const svgUrl = svg => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
 
 function defs(p, clip) {
@@ -98,24 +150,41 @@ function build([id, label, hint, p]) {
   };
 }
 
-const BUILT = new Map(SETS.map(s => [s[0], build(s)]));
+const BUILT = new Map([...SETS.map(s => [s[0], build(s)]), ...PLAYERS.map(s => [s[0], buildPlayer(s)])]);
 const cursorValue = c => `url("${svgUrl(c.svg)}") ${c.hot[0]} ${c.hot[1]}, ${c.fallback}`;
 
-// Таблица стилей «пользователя»: собственные курсоры сайтов (перетаскивание, изменение размера,
-// игры и т. п.) остаются как есть, меняются только обычная стрелка, рука над ссылками и текстовый курсор.
-// Переменные --gb-* читают страницы самого браузера (панель, начальная страница, «Стиль»).
-function css(id) {
+// Таблица стилей «пользователя» (её перебивают стили самой страницы).
+// Собственные курсоры сайтов (перетаскивание, изменение размера, игры и т. п.) остаются как есть,
+// меняются только обычная стрелка, рука над ссылками и кнопками и текстовый курсор.
+//
+// Стрелка задаётся всему документу, поэтому текстовый курсор ставим только там, где точно текст:
+// в полях ввода и в блоках сплошного текста. Строчные элементы (span, label, small и т. п.) свой
+// курсор не задают, а берут его у родителя: в абзаце — текстовый, в кнопке — руку, в панели — стрелку.
+// Иначе над значками и подписями оставался текстовый курсор там, где Windows показывает стрелку.
+//
+// ui = true — для страниц самого браузера (панель с адресной строкой, начальная страница, «Стиль»):
+// там только стрелка, рука над ссылками и текстовый курсор в полях; кнопки берут --gb-* из своих стилей.
+function css(id, { ui = false } = {}) {
   const set = BUILT.get(id);
   if (!set) return '';
   const arrow = cursorValue(set.arrow), hand = cursorValue(set.hand), text = cursorValue(set.text);
+  const fields = `input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="url"],
+input[type="tel"], input[type="password"], input[type="number"], textarea, [contenteditable=""],
+[contenteditable="true"] { cursor: ${text}; }`;
+  if (ui) {
+    return `
+:root { --gb-arrow: ${arrow}; --gb-hand: ${hand}; --gb-text: ${text}; }
+html { cursor: ${arrow}; }
+a:any-link { cursor: ${hand}; }
+${fields}
+`;
+  }
   return `
 :root { --gb-arrow: ${arrow}; --gb-hand: ${hand}; --gb-text: ${text}; }
 html { cursor: ${arrow}; }
-p, li, dd, dt, td, th, pre, code, blockquote, figcaption, caption, label, legend,
-h1, h2, h3, h4, h5, h6, span, em, strong, b, i, small, mark, q, cite, time, abbr { cursor: ${text}; }
-input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="url"],
-input[type="tel"], input[type="password"], input[type="number"], textarea, [contenteditable=""],
-[contenteditable="true"] { cursor: ${text}; }
+p, pre, blockquote, h1, h2, h3, h4, h5, h6, dd, dt, figcaption, td, th,
+article li, main li, [role="main"] li { cursor: ${text}; }
+${fields}
 a:any-link, a:any-link *, button, button *, summary, select, [role="button"], [role="button"] *,
 [role="link"], [role="link"] *, [role="tab"], [role="menuitem"], [role="option"], [role="checkbox"],
 [role="radio"], [role="switch"], input[type="button"], input[type="submit"], input[type="reset"],
