@@ -49,6 +49,10 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.PopupMenu;
 import android.widget.ProgressBar;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -142,22 +146,6 @@ public class MainActivity extends Activity {
         if (dark != startedDark) recreate();
     }
 
-    private void chooseTheme() {
-        String[] ids = {"system", "light", "dark"};
-        String[] labels = {"Как в системе", "Светлая", "Тёмная"};
-        int checked = java.util.Arrays.asList(ids).indexOf(Store.theme(this));
-        new AlertDialog.Builder(this)
-                .setTitle("Тема оформления")
-                .setSingleChoiceItems(labels, Math.max(checked, 0), (d, which) -> {
-                    d.dismiss();
-                    if (ids[which].equals(Store.theme(this))) return;
-                    store.setTheme(ids[which]);
-                    recreate(); // вкладки сохранятся и откроются снова
-                })
-                .setNegativeButton("Отмена", null)
-                .show();
-    }
-
     // ───── Цветовая тема: оттенок панелей и цвет выделения (поверх светлой или тёмной темы) ─────
 
     static final String[] PALETTE_IDS = {"default", "emerald", "ocean", "sunset", "rose", "graphite", "aero"};
@@ -190,18 +178,100 @@ public class MainActivity extends Activity {
         return (color & 0x00FFFFFF) | (alpha << 24);
     }
 
-    private void choosePalette() {
-        int checked = java.util.Arrays.asList(PALETTE_IDS).indexOf(Store.palette(this));
+    // ───── Вкладка «Стиль»: режим, цветовая тема и затемнение сайтов в одном окне ─────
+
+    static final String[] THEME_IDS = {"system", "light", "dark"};
+    static final String[] THEME_NAMES = {"Как в системе", "Светлая", "Тёмная"};
+    /** Цвет акцента каждой палитры — для кружков в списке тем (светлый и тёмный вариант). */
+    static final int[] PALETTE_ACCENT_LIGHT = {0xFF1A73E8, 0xFF188038, 0xFF00838F, 0xFFC5511A, 0xFFC2185B, 0xFF3C4043, 0xFF1A8FD8};
+    static final int[] PALETTE_ACCENT_DARK = {0xFF8AB4F8, 0xFF81C995, 0xFF78D9EC, 0xFFFCAD70, 0xFFF48FB1, 0xFFC4C7C5, 0xFF5CCBFF};
+
+    private void showStyle() {
+        final String[] chosen = {Store.theme(this), Store.palette(this)};
+        final boolean[] darken = {store.darkenSites()};
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(22), dp(4), dp(22), dp(8));
+
+        root.addView(styleHeading("Режим"));
+        RadioGroup modes = new RadioGroup(this);
+        for (int i = 0; i < THEME_IDS.length; i++) {
+            RadioButton rb = styleOption(THEME_NAMES[i], 0);
+            modes.addView(rb);
+            if (THEME_IDS[i].equals(chosen[0])) rb.setChecked(true);
+            final String id = THEME_IDS[i];
+            rb.setOnCheckedChangeListener((b, on) -> { if (on) chosen[0] = id; });
+        }
+        root.addView(modes);
+
+        root.addView(styleHeading("Цветовая тема"));
+        RadioGroup palettes = new RadioGroup(this);
+        int[] accents = isDark() ? PALETTE_ACCENT_DARK : PALETTE_ACCENT_LIGHT;
+        for (int i = 0; i < PALETTE_IDS.length; i++) {
+            RadioButton rb = styleOption(PALETTE_NAMES[i], accents[i]);
+            palettes.addView(rb);
+            if (PALETTE_IDS[i].equals(chosen[1])) rb.setChecked(true);
+            final String id = PALETTE_IDS[i];
+            rb.setOnCheckedChangeListener((b, on) -> { if (on) chosen[1] = id; });
+        }
+        root.addView(palettes);
+
+        if (Build.VERSION.SDK_INT >= 33) {
+            root.addView(styleHeading("Сайты"));
+            Switch sw = new Switch(this);
+            sw.setText("Затемнять все сайты в тёмной теме");
+            sw.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            sw.setMinHeight(dp(48));
+            sw.setChecked(darken[0]);
+            sw.setOnCheckedChangeListener((b, on) -> darken[0] = on);
+            root.addView(sw);
+        }
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(root);
         new AlertDialog.Builder(this)
-                .setTitle("Цветовая тема")
-                .setSingleChoiceItems(PALETTE_NAMES, Math.max(checked, 0), (d, which) -> {
-                    d.dismiss();
-                    if (PALETTE_IDS[which].equals(Store.palette(this))) return;
-                    store.setPalette(PALETTE_IDS[which]);
-                    recreate(); // вкладки сохранятся и откроются снова
+                .setTitle("Стиль")
+                .setView(scroll)
+                .setPositiveButton("Готово", (d, w) -> {
+                    if (darken[0] != store.darkenSites()) toggleDarkenSites();
+                    boolean themeChanged = !chosen[0].equals(Store.theme(this));
+                    boolean paletteChanged = !chosen[1].equals(Store.palette(this));
+                    if (themeChanged) store.setTheme(chosen[0]);
+                    if (paletteChanged) store.setPalette(chosen[1]);
+                    if (themeChanged || paletteChanged) recreate(); // вкладки сохранятся и откроются снова
                 })
                 .setNegativeButton("Отмена", null)
                 .show();
+    }
+
+    private TextView styleHeading(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(themeColor(R.attr.gbAccent));
+        t.setPadding(0, dp(16), 0, dp(4));
+        return t;
+    }
+
+    /** Пункт выбора; dotColor ≠ 0 — слева кружок с цветом акцента палитры. */
+    private RadioButton styleOption(String text, int dotColor) {
+        RadioButton rb = new RadioButton(this);
+        rb.setId(View.generateViewId());
+        rb.setText(text);
+        rb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        rb.setMinHeight(dp(44));
+        if (dotColor != 0) {
+            GradientDrawable dot = new GradientDrawable();
+            dot.setShape(GradientDrawable.OVAL);
+            dot.setColor(dotColor);
+            dot.setStroke(dp(1), 0x33000000);
+            dot.setSize(dp(18), dp(18));
+            rb.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null, dot, null);
+            rb.setCompoundDrawablePadding(dp(12));
+        }
+        return rb;
     }
 
     private void toggleDarkenSites() {
@@ -906,8 +976,8 @@ public class MainActivity extends Activity {
 
     private static final int M_NEW_TAB = 1, M_BOOKMARK = 2, M_BOOKMARKS = 3, M_HISTORY = 4, M_FIND = 5,
             M_SHARE = 6, M_DESKTOP = 7, M_DOWNLOADS = 8, M_CLEAR = 9, M_ABOUT = 10,
-            M_THEME = 11, M_DARKEN = 12, M_UPDATE = 13, M_PERF = 14,
-            M_INCOG = 15, M_ADBLOCK = 16, M_AD_SITE = 17, M_COOKIE = 18, M_PALETTE = 19;
+            M_UPDATE = 13, M_PERF = 14,
+            M_INCOG = 15, M_ADBLOCK = 16, M_AD_SITE = 17, M_COOKIE = 18, M_STYLE = 19;
 
     private void showMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
@@ -932,10 +1002,7 @@ public class MainActivity extends Activity {
         if (adblockOn && web && site != null)
             m.add(0, M_AD_SITE, 6, "Блокировать на " + site).setCheckable(true).setChecked(!adAllowed.contains(site));
         m.add(0, M_COOKIE, 6, "Отклонять cookie автоматически").setCheckable(true).setChecked(store.cookieReject());
-        m.add(0, M_THEME, 7, "Тема оформления…");
-        m.add(0, M_PALETTE, 7, "Цветовая тема…");
-        if (Build.VERSION.SDK_INT >= 33)
-            m.add(0, M_DARKEN, 7, "Затемнять все сайты").setCheckable(true).setChecked(store.darkenSites());
+        m.add(0, M_STYLE, 7, "Стиль…");
         m.add(0, M_CLEAR, 8, "Очистить данные браузера");
         m.add(0, M_UPDATE, 9, "Проверить обновления");
         m.add(0, M_ABOUT, 9, "О программе");
@@ -960,9 +1027,7 @@ public class MainActivity extends Activity {
                 case M_CLEAR: clearData(); break;
                 case M_ABOUT: showAbout(); break;
                 case M_UPDATE: updater.check(true); break;
-                case M_THEME: chooseTheme(); break;
-                case M_PALETTE: choosePalette(); break;
-                case M_DARKEN: toggleDarkenSites(); break;
+                case M_STYLE: showStyle(); break;
                 default: return false;
             }
             return true;

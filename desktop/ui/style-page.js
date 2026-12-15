@@ -1,0 +1,145 @@
+'use strict';
+// Вкладка «Стиль»: страница настроек оформления. Данные и изменения — через window.stylePage.
+
+const api = window.stylePage;
+const $ = id => document.getElementById(id);
+
+const THEMES = [['system', 'Как в Windows'], ['light', 'Светлая'], ['dark', 'Тёмная']];
+
+// Цвета для маленьких превью тем: полоса вкладок, панель, акцент (светлый и тёмный вариант)
+const SWATCH = {
+  default: [['#dee1e6', '#ffffff', '#1a73e8'], ['#202124', '#35363a', '#8ab4f8']],
+  emerald: [['#d4e8da', '#f3faf5', '#188038'], ['#18201b', '#26302a', '#81c995']],
+  ocean: [['#d2e7ea', '#f2f9fa', '#00838f'], ['#162024', '#243137', '#78d9ec']],
+  sunset: [['#f3dccf', '#fdf6f2', '#c5511a'], ['#231b17', '#352a24', '#fcad70']],
+  rose: [['#f2d6e1', '#fdf4f7', '#c2185b'], ['#22191d', '#34272d', '#f48fb1']],
+  graphite: [['#d5d7da', '#f6f7f8', '#3c4043'], ['#1b1b1c', '#2d2e30', '#c4c7c5']],
+  aero: [['#bfe5f8', '#eef9ff', '#1a8fd8'], ['#0d2a3e', '#12344c', '#5ccbff']],
+};
+
+const GLASS_HINTS = {
+  acrylic: 'Размытие того, что под окном',
+  mica: 'Мягкий цвет обоев',
+  tabbed: 'Цвет обоев насыщеннее',
+  none: 'Обычные однотонные панели',
+};
+
+// Простые картинки обычного курсора Windows для сравнения: белый с чёрной обводкой
+const svgUrl = body => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">${body}</svg>`);
+const SYSTEM_PREVIEW = {
+  arrow: svgUrl('<path d="M2 2V24.5L7.3 19.4 11 27.6 14.6 26 11 18H18.2Z" fill="#fff" stroke="#000" stroke-width="1.2" stroke-linejoin="round"/>'),
+  hand: svgUrl('<g fill="#fff" stroke="#000" stroke-width="1.2" stroke-linejoin="round"><path d="M10 15V4A2.5 2.5 0 0 1 15 4V10.6A2.3 2.3 0 0 1 19.2 11.8 2.2 2.2 0 0 1 23.2 13 2.1 2.1 0 0 1 27 14.1V22.5C27 26.8 24.4 29.5 20.2 29.5H16.4C13.4 29.5 11.6 28 10 25.6L5.6 19.2A2.4 2.4 0 0 1 9.5 16.4Z"/></g>'),
+  text: svgUrl('<path d="M12 5.5H14.6C15.3 5.5 15.8 5.9 16 6.4C16.2 5.9 16.7 5.5 17.4 5.5H20M16 7V25M12 26.5H14.6C15.3 26.5 15.8 26.1 16 25.6C16.2 26.1 16.7 26.5 17.4 26.5H20" fill="none" stroke="#000" stroke-width="1.3" stroke-linecap="round"/>'),
+};
+
+let state = null;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+function option(group, id, current, key, build, disabled = false) {
+  const b = el('button', 'opt');
+  b.type = 'button';
+  b.setAttribute('role', 'radio');
+  b.setAttribute('aria-checked', String(id === current));
+  b.disabled = disabled;
+  build(b);
+  b.addEventListener('click', async () => {
+    if (b.disabled || id === current) return;
+    const next = await api.set(key, id);
+    if (next) render(next);
+  });
+  group.append(b);
+}
+
+function render(s) {
+  state = s;
+  document.documentElement.dataset.palette = s.palette;
+  const dark = matchMedia('(prefers-color-scheme: dark)').matches;
+
+  const theme = $('theme');
+  theme.replaceChildren();
+  for (const [id, label] of THEMES) {
+    option(theme, id, s.theme, 'theme', b => {
+      const icon = el('span', `mode mode-${id}`);
+      b.append(icon, el('span', 'label', label));
+    });
+  }
+
+  const pal = $('palette');
+  pal.replaceChildren();
+  for (const [id, label] of s.palettes) {
+    option(pal, id, s.palette, 'palette', b => {
+      const [strip, bar, accent] = (SWATCH[id] || SWATCH.default)[dark ? 1 : 0];
+      const prev = el('span', `swatch sw-${id}`);
+      prev.style.setProperty('--sw-strip', strip);
+      prev.style.setProperty('--sw-bar', bar);
+      prev.style.setProperty('--sw-accent', accent);
+      prev.append(el('span', 'sw-tab'), el('span', 'sw-field'), el('span', 'sw-dot'));
+      b.append(prev, el('span', 'label', label));
+    });
+  }
+
+  const glassBlocked = !s.glassSupported || s.performance;
+  const note = $('glass-note');
+  note.hidden = !glassBlocked;
+  note.textContent = !s.glassSupported
+    ? 'Стекло работает в Windows 11 (версия 22H2 и новее).'
+    : 'Стекло выключено, пока включён производительный режим (меню ⋮).';
+  const glass = $('glass');
+  glass.replaceChildren();
+  for (const [id, label] of [...s.materials, ['none', 'Без стекла']]) {
+    option(glass, id, s.glass, 'glass', b => {
+      b.append(el('span', 'label', label.split(' — ')[0]), el('span', 'hint', GLASS_HINTS[id] || ''));
+    }, glassBlocked);
+  }
+
+  const alpha = $('alpha');
+  alpha.replaceChildren();
+  const alphaOff = s.glass === 'none';
+  for (const [a, label] of s.glassAlphas) {
+    const current = s.glassAlphas.find(([x]) => Math.abs(x - s.glassAlpha) < 0.01)?.[0];
+    option(alpha, a, current, 'glassAlpha', b => {
+      const meter = el('span', 'meter');
+      meter.style.setProperty('--a', String(a));
+      b.append(meter, el('span', 'label', label));
+    }, alphaOff);
+  }
+
+  const cur = $('cursor');
+  cur.replaceChildren();
+  for (const [id, label] of s.cursors) {
+    option(cur, id, s.cursor, 'cursor', b => {
+      const row = el('span', 'cursors');
+      if (id === 'aero') {
+        for (const k of ['arrow', 'hand', 'text']) {
+          const img = el('img');
+          img.src = s.cursorPreview[k];
+          img.alt = '';
+          row.append(img);
+        }
+      } else {
+        for (const k of ['arrow', 'hand', 'text']) {
+          const img = el('img');
+          img.src = SYSTEM_PREVIEW[k];
+          img.alt = '';
+          row.append(img);
+        }
+      }
+      const text = el('span', 'text');
+      text.append(el('span', 'label', label),
+        el('span', 'hint', id === 'aero' ? 'Глянцевые голубые стрелка, рука и курсор для текста' : 'Обычный курсор Windows'));
+      b.append(row, text);
+    });
+  }
+}
+
+$('try-link').addEventListener('click', e => e.preventDefault());
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (state) render(state); });
+api.onChange(render);
+api.get().then(s => { if (s) render(s); });

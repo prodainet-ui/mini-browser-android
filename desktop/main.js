@@ -8,6 +8,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { pathToFileURL } = require('url');
+const cursors = require('./cursors');
 
 const APP_NAME = 'Glassbrowser';
 // Системное размытие Acrylic есть только в Windows 11 22H2 (сборка 22621) и новее.
@@ -15,6 +16,10 @@ const GLASS_SUPPORTED = process.platform === 'win32' && Number(os.release().spli
 const START_URL = pathToFileURL(path.join(__dirname, 'ui', 'start.html')).href;
 const HOME = START_URL;
 const isStartUrl = u => typeof u === 'string' && u.split(/[?#]/)[0] === START_URL;
+// Вкладка «Стиль»: темы, стекло и курсор. В адресной строке показывается как glass://style
+const STYLE_URL = pathToFileURL(path.join(__dirname, 'ui', 'style.html')).href;
+const STYLE_ADDRESS = 'glass://style';
+const isStyleUrl = u => typeof u === 'string' && u.split(/[?#]/)[0] === STYLE_URL;
 const SEARCH = 'https://www.google.com/search?q=';
 const CHROME_HEIGHT = 112;   // полоса вкладок 38 + адресная строка 44 + закладки 30
 const FIND_HEIGHT = 40;
@@ -101,7 +106,7 @@ function savedBoundsAreVisible(b) {
 function start() {
   Menu.setApplicationMenu(null);
   bookmarks = readJson('bookmarks.json', []);
-  settings = { theme: 'system', palette: 'default', glass: true, material: 'acrylic', glassAlpha: 0.58, performance: false, adblock: true, adblockAllow: [], cookieReject: true, ...readJson('settings.json', {}) };
+  settings = { theme: 'system', palette: 'default', glass: true, material: 'acrylic', glassAlpha: 0.58, performance: false, adblock: true, adblockAllow: [], cookieReject: true, cursor: 'system', ...readJson('settings.json', {}) };
   nativeTheme.themeSource = ['light', 'dark'].includes(settings.theme) ? settings.theme : 'system';
   nativeTheme.on('updated', applyThemeColors);
   history = readJson('history.json', []);
@@ -129,6 +134,7 @@ function start() {
   applyGlass();
   chrome.webContents.loadFile(path.join(__dirname, 'ui', 'index.html'));
   chrome.webContents.on('did-finish-load', () => { chromeSend('glass', glassOn(), settings.glassAlpha); chromeSend('palette', palette()); chromeSend('perf', !!settings.performance); chromeSend('bookmarks', bookmarks); sendState(); });
+  chrome.webContents.on('dom-ready', () => applyCursor(chrome.webContents));
   chrome.webContents.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
 
   for (const ev of ['resize', 'maximize', 'unmaximize', 'restore', 'enter-full-screen'])
@@ -198,8 +204,9 @@ function restoreSession() {
   }
   // Загружаем только активную вкладку, остальные — при первом открытии.
   const active = Math.min(Math.max(saved.active || 0, 0), list.length - 1);
-  list.forEach((t, i) => createTab(t.url === 'start' ? START_URL : t.url,
-    { activate: false, lazy: i !== active, title: t.url === 'start' ? 'Новая вкладка' : t.title }));
+  const saved2url = u => (u === 'start' ? START_URL : u === 'style' ? STYLE_URL : u);
+  list.forEach((t, i) => createTab(saved2url(t.url),
+    { activate: false, lazy: i !== active, title: t.url === 'start' ? 'Новая вкладка' : t.url === 'style' ? 'Стиль' : t.title }));
   activateTab(tabs[active].id);
 }
 
@@ -208,7 +215,10 @@ function saveAll() {
   writeJson('session.json', {
     active: Math.max(0, tabs.findIndex(t => t.id === activeId)),
     tabs: tabs.filter(t => !t.incognito)
-      .map(t => ({ url: isStartUrl(t.pendingUrl || t.wc.getURL()) ? 'start' : displayUrl(t), title: t.title }))
+      .map(t => {
+        const u = t.pendingUrl || t.wc.getURL();
+        return { url: isStartUrl(u) ? 'start' : isStyleUrl(u) ? 'style' : displayUrl(t), title: t.title };
+      })
       .filter(t => t.url),
   });
   const b = win.getNormalBounds();
@@ -257,10 +267,11 @@ function loadInTab(tab, url) {
 }
 
 function displayUrl(tab) {
-  if (tab.pendingUrl) return isStartUrl(tab.pendingUrl) ? '' : tab.pendingUrl;
+  if (tab.pendingUrl) return isStartUrl(tab.pendingUrl) ? '' : isStyleUrl(tab.pendingUrl) ? STYLE_ADDRESS : tab.pendingUrl;
   if (tab.wc.isDestroyed()) return '';
   const u = tab.wc.getURL();
   if (isStartUrl(u)) return '';
+  if (isStyleUrl(u)) return STYLE_ADDRESS;
   if (tab.errorUrl && u.startsWith('data:')) return tab.errorUrl;
   return u === 'about:blank' ? '' : u;
 }
@@ -334,6 +345,7 @@ function wireTab(tab) {
     if (tab.pendingUrl) return; tab.favicon = favicons[0] || null; sendState(); });
   wc.on('did-start-loading', () => { tab.loading = true; sendState(); });
   wc.on('dom-ready', () => {
+    applyCursor(wc);
     if (settings.cookieReject === false || !/^https?:/i.test(wc.getURL())) return;
     wc.executeJavaScriptInIsolatedWorld(1001, [{ code: COOKIE_SCRIPT }]).catch(() => {});
   });
@@ -371,6 +383,7 @@ function wireTab(tab) {
   });
 
   wc.on('context-menu', (_e, params) => showContextMenu(tab, params));
+  wc.once('destroyed', () => cursorKeys.delete(wc));
   wc.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
   wc.on('enter-html-full-screen', () => setFullscreen(true));
   wc.on('leave-html-full-screen', () => setFullscreen(false));
@@ -482,6 +495,7 @@ function togglePerformance() {
   writeJson('settings.json', settings);
   applyGlass();
   chromeSend('perf', settings.performance);
+  notifyStylePages();
   // Открытые начальные страницы перерисуются в новом режиме
   for (const t of tabs) if (!t.pendingUrl && isStartUrl(t.wc.getURL())) t.wc.reload();
 }
@@ -516,6 +530,83 @@ function setMaterial(id) {
   writeJson('settings.json', settings);
   applyGlass();
 }
+
+// ───────────────────────────── Вкладка «Стиль» ─────────────────────────────
+// Все настройки оформления на одной странице: режим, цветовая тема, стекло, прозрачность, курсор.
+
+const GLASS_ALPHAS = [[0.85, 'Почти матовое'], [0.58, 'Обычная'], [0.38, 'Прозрачное'], [0.2, 'Максимальная']];
+const CURSORS = [['system', 'Системный'], ['aero', 'Frutiger Aero']];
+const cursorChoice = () => (CURSORS.some(([id]) => id === settings.cursor) ? settings.cursor : 'system');
+
+function openStylePage() {
+  const open = tabs.find(t => isStyleUrl(t.pendingUrl || (t.wc.isDestroyed() ? '' : t.wc.getURL())));
+  if (open) activateTab(open.id, true);
+  else createTab(STYLE_URL, { title: 'Стиль', index: tabs.findIndex(t => t.id === activeId) + 1 });
+}
+
+function styleState() {
+  return {
+    theme: ['light', 'dark'].includes(settings.theme) ? settings.theme : 'system',
+    palette: palette(),
+    palettes: PALETTES,
+    glassSupported: GLASS_SUPPORTED,
+    performance: !!settings.performance,
+    glass: glassOn() ? material() : 'none',
+    materials: MATERIALS,
+    glassAlpha: settings.glassAlpha ?? 0.58,
+    glassAlphas: GLASS_ALPHAS,
+    cursor: cursorChoice(),
+    cursors: CURSORS,
+    cursorPreview: cursors.previews(),
+  };
+}
+
+// Открытые вкладки «Стиль» узнают об изменениях (например, из другой вкладки «Стиль» или из меню)
+function notifyStylePages() {
+  const st = styleState();
+  for (const t of tabs) {
+    if (!t.pendingUrl && !t.wc.isDestroyed() && isStyleUrl(t.wc.getURL())) t.wc.send('style:changed', st);
+  }
+}
+
+// ───── Курсор: системный или глянцевый Frutiger Aero (на панели браузера и на всех сайтах) ─────
+
+const cursorKeys = new Map();   // webContents → ключ вставленной таблицы стилей
+const AERO_CURSOR_CSS = cursors.aeroCss();
+
+function applyCursor(wc) {
+  if (!wc || wc.isDestroyed()) return;
+  const old = cursorKeys.get(wc);
+  cursorKeys.delete(wc);
+  if (old) wc.removeInsertedCSS(old).catch(() => {});
+  if (cursorChoice() !== 'aero') return;
+  wc.insertCSS(AERO_CURSOR_CSS, { cssOrigin: 'user' })
+    .then(key => { if (!wc.isDestroyed()) cursorKeys.set(wc, key); })
+    .catch(() => {});
+}
+
+function setCursor(id) {
+  settings.cursor = id;
+  writeJson('settings.json', settings);
+  if (chrome) applyCursor(chrome.webContents);
+  for (const t of tabs) if (!t.pendingUrl) applyCursor(t.wc);
+}
+
+const fromStylePage = e => { try { return isStyleUrl(e.senderFrame?.url); } catch { return false; } };
+
+ipcMain.handle('style:get', e => (fromStylePage(e) ? styleState() : null));
+
+ipcMain.handle('style:set', (e, key, value) => {
+  if (!fromStylePage(e)) return null;
+  const known = list => list.some(([id]) => id === value);
+  if (key === 'theme' && ['system', 'light', 'dark'].includes(value)) setTheme(value);
+  else if (key === 'palette' && known(PALETTES)) setPalette(value);
+  else if (key === 'glass' && GLASS_SUPPORTED && !settings.performance && (value === 'none' || known(MATERIALS))) setMaterial(value);
+  else if (key === 'glassAlpha' && known(GLASS_ALPHAS) && glassOn()) setGlassAlpha(value);
+  else if (key === 'cursor' && known(CURSORS)) setCursor(value);
+  notifyStylePages();
+  return styleState();
+});
 
 // ───────────────────────────── Раскладка окна ─────────────────────────────
 
@@ -584,6 +675,7 @@ function focusAddress() {
 function toUrl(input) {
   const text = String(input || '').trim();
   if (!text) return null;
+  if (/^glass:\/\/style\/?$/i.test(text)) return STYLE_URL;
   if (/^(https?|file|about|data):/i.test(text)) return text;
   if (/^[a-z]:[\\/]/i.test(text)) return 'file:///' + text.replace(/\\/g, '/');
 
@@ -751,24 +843,7 @@ function mainMenuTemplate() {
     { label: 'Найти на странице…', accelerator: 'Ctrl+F', click: openFind },
     { label: 'Печать…', accelerator: 'Ctrl+P', click: () => activeTab()?.wc.print() },
     { label: 'Во весь экран', accelerator: 'F11', click: () => setFullscreen(!fullscreen) },
-    {
-      label: 'Тема оформления', submenu: [
-        ['system', 'Как в Windows'], ['light', 'Светлая'], ['dark', 'Тёмная'],
-      ].map(([id, label]) => ({ label, type: 'radio', checked: settings.theme === id, click: () => setTheme(id) })),
-    },
-    {
-      label: 'Цветовая тема', submenu: PALETTES.map(([id, label]) => ({
-        label, type: 'radio', checked: palette() === id, click: () => setPalette(id),
-      })),
-    },
-    {
-      label: GLASS_SUPPORTED ? 'Стеклянный интерфейс' : 'Стеклянный интерфейс (нужна Windows 11)',
-      enabled: GLASS_SUPPORTED && !settings.performance, submenu: [
-        ...MATERIALS.map(([id, label]) => ({ label, type: 'radio', checked: glassOn() && material() === id, click: () => setMaterial(id) })),
-        { type: 'separator' },
-        { label: 'Без стекла', type: 'radio', checked: !glassOn(), click: () => setMaterial('none') },
-      ],
-    },
+    { label: 'Стиль…', click: openStylePage },
     {
       label: 'Блокировка рекламы', type: 'checkbox', checked: settings.adblock !== false, click: toggleAdblock,
     },
@@ -779,11 +854,6 @@ function mainMenuTemplate() {
     {
       label: 'Производительный режим', type: 'checkbox', checked: !!settings.performance, click: togglePerformance,
       toolTip: 'Без размытия и анимаций, фоновые вкладки выгружаются через 10 минут',
-    },
-    {
-      label: 'Прозрачность стекла', enabled: glassOn(), submenu: [
-        [0.85, 'Почти матовое'], [0.58, 'Обычная'], [0.38, 'Прозрачное'], [0.2, 'Максимальная прозрачность'],
-      ].map(([a, label]) => ({ label, type: 'radio', checked: Math.abs((settings.glassAlpha ?? 0.58) - a) < 0.01, click: () => setGlassAlpha(a) })),
     },
     { type: 'separator' },
     { label: 'Очистить данные браузера…', click: clearBrowsingData },
