@@ -37,12 +37,12 @@ const SETS = [
 ];
 
 // «Игроки 1–4»: указывающая рука с номером игрока на тыльной стороне ладони.
-// Обычный курсор — белая рука с цветной обводкой, над ссылками — рука, залитая цветом игрока.
+// Обычный курсор — белая стрелка с цветной обводкой и номером, над ссылками — белая рука с номером.
 const PLAYERS = [
-  ['player1', 'Игрок 1', 'Рука с номером 1, синяя', { n: 1, color: '#1e88e5', deep: '#0b4f9c', light: '#bfe1ff', ink: '#ffffff' }],
-  ['player2', 'Игрок 2', 'Рука с номером 2, красная', { n: 2, color: '#e53935', deep: '#8e1414', light: '#ffd0cf', ink: '#ffffff' }],
-  ['player3', 'Игрок 3', 'Рука с номером 3, зелёная', { n: 3, color: '#43a047', deep: '#1b5e20', light: '#cdf0c9', ink: '#ffffff' }],
-  ['player4', 'Игрок 4', 'Рука с номером 4, жёлтая', { n: 4, color: '#fbc02d', deep: '#8a5a00', light: '#fff1b8', ink: '#5d3f00' }],
+  ['player1', 'Игрок 1', 'Белые стрелка и рука с номером 1, обводка синяя', { n: 1, color: '#1e88e5', deep: '#0b4f9c', light: '#bfe1ff', ink: '#ffffff' }],
+  ['player2', 'Игрок 2', 'Белые стрелка и рука с номером 2, обводка красная', { n: 2, color: '#e53935', deep: '#8e1414', light: '#ffd0cf', ink: '#ffffff' }],
+  ['player3', 'Игрок 3', 'Белые стрелка и рука с номером 3, обводка зелёная', { n: 3, color: '#43a047', deep: '#1b5e20', light: '#cdf0c9', ink: '#ffffff' }],
+  ['player4', 'Игрок 4', 'Белые стрелка и рука с номером 4, обводка жёлтая', { n: 4, color: '#fbc02d', deep: '#8a5a00', light: '#fff1b8', ink: '#5d3f00' }],
 ];
 
 // Цифры нарисованы линиями в рамке 5×9
@@ -53,9 +53,9 @@ const DIGITS = {
   4: 'M3.8 9V0L0 6.2H5.2',
 };
 
-function badge(p, fill, ink) {
-  return `<circle cx="18.6" cy="22.4" r="5.6" fill="${fill}" stroke="#fff" stroke-width="1.1"/>`
-    + `<path d="${DIGITS[p.n]}" transform="translate(16.4 18.5) scale(.86)" fill="none" stroke="${ink}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>`;
+function badge(p, fill, ink, cx = 18.6, cy = 22.4) {
+  return `<circle cx="${cx}" cy="${cy}" r="5.6" fill="${fill}" stroke="#fff" stroke-width="1.1"/>`
+    + `<path d="${DIGITS[p.n]}" transform="translate(${cx - 2.2} ${cy - 3.9}) scale(.86)" fill="none" stroke="${ink}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>`;
 }
 
 function playerHand(p, filled) {
@@ -81,10 +81,23 @@ function playerText(p) {
     + '</svg>';
 }
 
+function playerArrow(p) {
+  const shape = `<path d="${ARROW}"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><defs>`
+    + '<linearGradient id="f" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#f3f6f9"/><stop offset="1" stop-color="#d5dde6"/></linearGradient>'
+    + `<clipPath id="c">${shape}</clipPath></defs>`
+    + `<g transform="translate(1 1.2)" fill="#000" opacity=".25">${shape}</g>`
+    + `<g fill="${p.deep}" stroke="${p.color}" stroke-width="3" stroke-linejoin="round">${shape}</g>`
+    + `<g fill="url(#f)">${shape}</g>`
+    + `<g clip-path="url(#c)"><rect width="32" height="11" fill="#fff" opacity=".6"/></g>`
+    + badge(p, p.color, p.ink, 23.2, 24.6)
+    + '</svg>';
+}
+
 const buildPlayer = ([id, label, hint, p]) => ({
   id, label, hint,
-  arrow: { svg: playerHand(p, false), hot: [12, 2], fallback: 'default' },
-  hand: { svg: playerHand(p, true), hot: [12, 2], fallback: 'pointer' },
+  arrow: { svg: playerArrow(p), hot: [2, 2], fallback: 'default' },
+  hand: { svg: playerHand(p, false), hot: [12, 2], fallback: 'pointer' },
   text: { svg: playerText(p), hot: [16, 16], fallback: 'text' },
 });
 
