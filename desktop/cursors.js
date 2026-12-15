@@ -101,21 +101,38 @@ function build([id, label, hint, p]) {
 const BUILT = new Map(SETS.map(s => [s[0], build(s)]));
 const cursorValue = c => `url("${svgUrl(c.svg)}") ${c.hot[0]} ${c.hot[1]}, ${c.fallback}`;
 
-// Таблица стилей «пользователя»: собственные курсоры сайтов (перетаскивание, изменение размера,
-// игры и т. п.) остаются как есть, меняются только обычная стрелка, рука над ссылками и текстовый курсор.
-// Переменные --gb-* читают страницы самого браузера (панель, начальная страница, «Стиль»).
-function css(id) {
+// Таблица стилей «пользователя» (её перебивают стили самой страницы).
+// Собственные курсоры сайтов (перетаскивание, изменение размера, игры и т. п.) остаются как есть,
+// меняются только обычная стрелка, рука над ссылками и кнопками и текстовый курсор.
+//
+// Стрелка задаётся всему документу, поэтому текстовый курсор ставим только там, где точно текст:
+// в полях ввода и в блоках сплошного текста. Строчные элементы (span, label, small и т. п.) свой
+// курсор не задают, а берут его у родителя: в абзаце — текстовый, в кнопке — руку, в панели — стрелку.
+// Иначе над значками и подписями оставался текстовый курсор там, где Windows показывает стрелку.
+//
+// ui = true — для страниц самого браузера (панель с адресной строкой, начальная страница, «Стиль»):
+// там только стрелка, рука над ссылками и текстовый курсор в полях; кнопки берут --gb-* из своих стилей.
+function css(id, { ui = false } = {}) {
   const set = BUILT.get(id);
   if (!set) return '';
   const arrow = cursorValue(set.arrow), hand = cursorValue(set.hand), text = cursorValue(set.text);
+  const fields = `input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="url"],
+input[type="tel"], input[type="password"], input[type="number"], textarea, [contenteditable=""],
+[contenteditable="true"] { cursor: ${text}; }`;
+  if (ui) {
+    return `
+:root { --gb-arrow: ${arrow}; --gb-hand: ${hand}; --gb-text: ${text}; }
+html { cursor: ${arrow}; }
+a:any-link { cursor: ${hand}; }
+${fields}
+`;
+  }
   return `
 :root { --gb-arrow: ${arrow}; --gb-hand: ${hand}; --gb-text: ${text}; }
 html { cursor: ${arrow}; }
-p, li, dd, dt, td, th, pre, code, blockquote, figcaption, caption, label, legend,
-h1, h2, h3, h4, h5, h6, span, em, strong, b, i, small, mark, q, cite, time, abbr { cursor: ${text}; }
-input:not([type]), input[type="text"], input[type="search"], input[type="email"], input[type="url"],
-input[type="tel"], input[type="password"], input[type="number"], textarea, [contenteditable=""],
-[contenteditable="true"] { cursor: ${text}; }
+p, pre, blockquote, h1, h2, h3, h4, h5, h6, dd, dt, figcaption, td, th,
+article li, main li, [role="main"] li { cursor: ${text}; }
+${fields}
 a:any-link, a:any-link *, button, button *, summary, select, [role="button"], [role="button"] *,
 [role="link"], [role="link"] *, [role="tab"], [role="menuitem"], [role="option"], [role="checkbox"],
 [role="radio"], [role="switch"], input[type="button"], input[type="submit"], input[type="reset"],

@@ -577,7 +577,9 @@ function applyCursor(wc) {
   const old = cursorKeys.get(wc);
   cursorKeys.delete(wc);
   if (old) wc.removeInsertedCSS(old).catch(() => {});
-  const css = cursors.css(cursorChoice());
+  // Панель браузера и его собственные страницы получают упрощённые правила (см. cursors.js)
+  const own = wc === chrome?.webContents || isStartUrl(wc.getURL()) || isStyleUrl(wc.getURL());
+  const css = cursors.css(cursorChoice(), { ui: own });
   if (!css) return;
   wc.insertCSS(css, { cssOrigin: 'user' })
     .then(key => { if (!wc.isDestroyed()) cursorKeys.set(wc, key); })
