@@ -135,6 +135,7 @@ function start() {
   chrome.webContents.loadFile(path.join(__dirname, 'ui', 'index.html'));
   chrome.webContents.on('did-finish-load', () => { chromeSend('glass', glassOn(), settings.glassAlpha); chromeSend('palette', palette()); chromeSend('perf', !!settings.performance); chromeSend('bookmarks', bookmarks); sendState(); });
   chrome.webContents.on('dom-ready', () => applyCursor(chrome.webContents));
+  fixCaptionCursor();
   chrome.webContents.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
 
   for (const ev of ['resize', 'maximize', 'unmaximize', 'restore', 'enter-full-screen'])
@@ -608,6 +609,38 @@ ipcMain.handle('style:set', (e, key, value) => {
   notifyStylePages();
   return styleState();
 });
+
+// ─────────────── Курсор над полосой вкладок (Windows) ───────────────
+// Свободное место полосы вкладок — это область перетаскивания окна. Над ней
+// Chromium не спрашивает страницу о курсоре и оставляет последний: если мышь
+// пришла из адресной строки, там так и висит текстовый курсор (или рука).
+// Когда мышь входит в эту область, отправляем панели одно «движение мыши»
+// в той же точке: страница отвечает обычной стрелкой, и Chromium её ставит.
+const WM_SETCURSOR = 0x0020;
+const CAPTION_HITS = new Set([2, 8, 9, 20]);   // заголовок, свернуть, развернуть, закрыть
+
+function fixCaptionCursor() {
+  if (process.platform !== 'win32' || !win.hookWindowMessage) return;
+  let inCaption = false;
+  win.hookWindowMessage(WM_SETCURSOR, (_wParam, lParam) => {
+    const hit = lParam.readUInt16LE(0);
+    const caption = CAPTION_HITS.has(hit);
+    if (caption && !inCaption) resetChromeCursor();
+    inCaption = caption;
+  });
+}
+
+function resetChromeCursor() {
+  if (!win || !chrome || chrome.webContents.isDestroyed()) return;
+  try {
+    const p = screen.getCursorScreenPoint();
+    const area = win.getContentBounds(), view = chrome.getBounds();
+    const x = Math.round(p.x - area.x - view.x), y = Math.round(p.y - area.y - view.y);
+    if (x < 0 || y < 0 || x >= view.width || y >= view.height) return;
+    chrome.webContents.sendInputEvent({ type: 'mouseMove', x, y });
+    chrome.webContents.sendInputEvent({ type: 'mouseLeave', x, y });   // без подсказок и подсветки
+  } catch { /* окно закрывается */ }
+}
 
 // ───────────────────────────── Раскладка окна ─────────────────────────────
 
