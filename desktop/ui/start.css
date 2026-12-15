@@ -20,7 +20,7 @@ body {
 }
 
 button, input { font: inherit; color: inherit; }
-button { background: none; border: 0; padding: 0; cursor: pointer; }
+button { background: none; border: 0; padding: 0; cursor: var(--gb-hand, pointer); }
 svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8;
       stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
@@ -305,7 +305,7 @@ main {
   padding: 9px;
   border-radius: 10px;
   border: 1px dashed var(--glass-line);
-  cursor: pointer;
+  cursor: var(--gb-hand, pointer);
 }
 .upload:hover { background: rgba(255,255,255,.08); }
 .upload input { display: none; }
@@ -432,10 +432,10 @@ main {
 #rain { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1; display: block; }
 html.rain-hover, html.rain-hover body { cursor: grab; }
 html.rain-drag, html.rain-drag * { cursor: grabbing !important; user-select: none; }
-.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; font-size: 13px; cursor: pointer; }
+.switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; font-size: 13px; cursor: var(--gb-hand, pointer); }
 .switch-row input {
   appearance: none; -webkit-appearance: none; margin: 0; flex: none;
-  width: 38px; height: 22px; border-radius: 11px; position: relative; cursor: pointer;
+  width: 38px; height: 22px; border-radius: 11px; position: relative; cursor: var(--gb-hand, pointer);
   background: rgba(255, 255, 255, .22); transition: background .18s;
 }
 .switch-row input::after {

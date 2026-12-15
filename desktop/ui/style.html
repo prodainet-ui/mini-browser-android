@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <title>Стиль</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="style-page.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Стиль</h1>
+      <p class="lead">Как выглядит Glassbrowser. Всё применяется сразу, сохранять ничего не нужно.</p>
+    </header>
+
+    <section>
+      <h2>Режим</h2>
+      <div class="choices" id="theme" role="radiogroup" aria-label="Режим"></div>
+    </section>
+
+    <section>
+      <h2>Цветовая тема</h2>
+      <div class="grid" id="palette" role="radiogroup" aria-label="Цветовая тема"></div>
+    </section>
+
+    <section>
+      <h2>Стекло</h2>
+      <p class="note" id="glass-note" hidden></p>
+      <div class="choices" id="glass" role="radiogroup" aria-label="Стекло"></div>
+      <h3>Прозрачность стекла</h3>
+      <div class="choices" id="alpha" role="radiogroup" aria-label="Прозрачность стекла"></div>
+    </section>
+
+    <section>
+      <h2>Курсор</h2>
+      <div class="grid wide" id="cursor" role="radiogroup" aria-label="Курсор"></div>
+      <div class="try">
+        <span>Попробуйте здесь:</span>
+        <a href="#" id="try-link">ссылка</a>
+        <input type="text" placeholder="поле для текста" aria-label="Поле для проверки курсора">
+      </div>
+    </section>
+  </main>
+  <script src="style-page.js"></script>
+</body>
+</html>
