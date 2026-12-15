@@ -535,8 +535,8 @@ function setMaterial(id) {
 // Все настройки оформления на одной странице: режим, цветовая тема, стекло, прозрачность, курсор.
 
 const GLASS_ALPHAS = [[0.85, 'Почти матовое'], [0.58, 'Обычная'], [0.38, 'Прозрачное'], [0.2, 'Максимальная']];
-const CURSORS = [['system', 'Системный'], ['aero', 'Frutiger Aero']];
-const cursorChoice = () => (CURSORS.some(([id]) => id === settings.cursor) ? settings.cursor : 'system');
+// Курсоры: системный или один из нарисованных наборов (desktop/cursors.js)
+const cursorChoice = () => (cursors.ids().includes(settings.cursor) ? settings.cursor : 'system');
 
 function openStylePage() {
   const open = tabs.find(t => isStyleUrl(t.pendingUrl || (t.wc.isDestroyed() ? '' : t.wc.getURL())));
@@ -556,8 +556,7 @@ function styleState() {
     glassAlpha: settings.glassAlpha ?? 0.58,
     glassAlphas: GLASS_ALPHAS,
     cursor: cursorChoice(),
-    cursors: CURSORS,
-    cursorPreview: cursors.previews(),
+    cursors: cursors.list(),
   };
 }
 
@@ -569,18 +568,18 @@ function notifyStylePages() {
   }
 }
 
-// ───── Курсор: системный или глянцевый Frutiger Aero (на панели браузера и на всех сайтах) ─────
+// ───── Курсор: системный или нарисованный набор (на панели браузера и на всех сайтах) ─────
 
 const cursorKeys = new Map();   // webContents → ключ вставленной таблицы стилей
-const AERO_CURSOR_CSS = cursors.aeroCss();
 
 function applyCursor(wc) {
   if (!wc || wc.isDestroyed()) return;
   const old = cursorKeys.get(wc);
   cursorKeys.delete(wc);
   if (old) wc.removeInsertedCSS(old).catch(() => {});
-  if (cursorChoice() !== 'aero') return;
-  wc.insertCSS(AERO_CURSOR_CSS, { cssOrigin: 'user' })
+  const css = cursors.css(cursorChoice());
+  if (!css) return;
+  wc.insertCSS(css, { cssOrigin: 'user' })
     .then(key => { if (!wc.isDestroyed()) cursorKeys.set(wc, key); })
     .catch(() => {});
 }
@@ -603,7 +602,7 @@ ipcMain.handle('style:set', (e, key, value) => {
   else if (key === 'palette' && known(PALETTES)) setPalette(value);
   else if (key === 'glass' && GLASS_SUPPORTED && !settings.performance && (value === 'none' || known(MATERIALS))) setMaterial(value);
   else if (key === 'glassAlpha' && known(GLASS_ALPHAS) && glassOn()) setGlassAlpha(value);
-  else if (key === 'cursor' && known(CURSORS)) setCursor(value);
+  else if (key === 'cursor' && (value === 'system' || cursors.ids().includes(value))) setCursor(value);
   notifyStylePages();
   return styleState();
 });

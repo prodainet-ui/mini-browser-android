@@ -113,27 +113,18 @@ function render(s) {
 
   const cur = $('cursor');
   cur.replaceChildren();
-  for (const [id, label] of s.cursors) {
-    option(cur, id, s.cursor, 'cursor', b => {
+  const sets = [{ id: 'system', label: 'Системный', hint: 'Обычный курсор Windows', preview: SYSTEM_PREVIEW }, ...s.cursors];
+  for (const set of sets) {
+    option(cur, set.id, s.cursor, 'cursor', b => {
       const row = el('span', 'cursors');
-      if (id === 'aero') {
-        for (const k of ['arrow', 'hand', 'text']) {
-          const img = el('img');
-          img.src = s.cursorPreview[k];
-          img.alt = '';
-          row.append(img);
-        }
-      } else {
-        for (const k of ['arrow', 'hand', 'text']) {
-          const img = el('img');
-          img.src = SYSTEM_PREVIEW[k];
-          img.alt = '';
-          row.append(img);
-        }
+      for (const k of ['arrow', 'hand', 'text']) {
+        const img = el('img');
+        img.src = set.preview[k];
+        img.alt = '';
+        row.append(img);
       }
       const text = el('span', 'text');
-      text.append(el('span', 'label', label),
-        el('span', 'hint', id === 'aero' ? 'Глянцевые голубые стрелка, рука и курсор для текста' : 'Обычный курсор Windows'));
+      text.append(el('span', 'label', set.label), el('span', 'hint', set.hint));
       b.append(row, text);
     });
   }
