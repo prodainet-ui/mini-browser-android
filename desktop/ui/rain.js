@@ -7,8 +7,11 @@
 // выборку фона по нормали — так получается линза. Вне капель фон слегка запотевший.
 
 (function () {
-  const SCALE = 0.5;                 // карта капель в половину разрешения — этого хватает
+  const SCALE = 0.75;                // карта капель в 3/4 разрешения, чтобы мелкие капли сохраняли форму
   const MAX_DPR = 1.5;
+  const SIZE = 0.6;                  // общий размер капель: 1 — прежний, меньше — мельче
+  const PAD = 1.3;                   // спрайт шире радиуса: неровный край капли выходит за круг
+  const SHAPES = 12;                 // сколько разных форм капель заготовить
 
   const VERT = `
     attribute vec2 aPos;
@@ -29,7 +32,7 @@
       vec2 n = vec2(d.r * 2.0 - 1.0, -(d.g * 2.0 - 1.0));         // нормаль капли (y вверх)
       float h = d.b;                                               // высота капли: 1 в центре, 0 у края
       vec2 px = 1.0 / uRes;
-      vec2 off = -n * 26.0 * px * (1.0 + h);                       // капля-линза переворачивает картинку
+      vec2 off = -n * ${(26 * SIZE).toFixed(1)} * px * (1.0 + h);                       // капля-линза переворачивает картинку
       vec3 refr = texture2D(uBg, vUv + off).rgb;
       refr *= 1.0 - smoothstep(0.55, 0.0, h) * 0.38;               // тёмная кромка
       vec3 nn = normalize(vec3(n, max(h, 0.05)));
@@ -39,24 +42,56 @@
       gl_FragColor = vec4(mix(glass, col, d.a), 1.0);
     }`;
 
-  // Спрайт капли: RG — нормаль, B — высота, A — маска с мягким краем
+  // Спрайт капли: RG — нормаль, B — высота, A — маска с мягким краем.
+  // У каждого спрайта своя форма: низ тяжелее и круглее, верх чуть сужен, а край
+  // неровный (несколько случайных гармоник), как у настоящей капли на стекле.
   function makeSprite(size) {
     const c = document.createElement('canvas');
     c.width = c.height = size;
     const ctx = c.getContext('2d');
     const img = ctx.createImageData(size, size);
+
+    // контур: радиус в зависимости от угла (угол 90° — низ капли)
+    const waves = [2, 3, 4, 5].map(k => ({ k, a: rand(0.015, 0.075) / (k - 1), p: rand(0, Math.PI * 2) }));
+    const heavy = rand(0.07, 0.14);       // насколько низ тяжелее верха
+    const lean = rand(-0.05, 0.05);       // лёгкий наклон в сторону
+    const edge = a => {
+      const sn = Math.sin(a), cs = Math.cos(a);
+      let r = 1 + heavy * sn + lean * cs - 0.05 * Math.max(0, -sn) ** 3;  // верх слегка вытянут и сужен
+      for (const w of waves) r += w.a * Math.cos(w.k * a + w.p);
+      return r;
+    };
+    let maxR = 0;
+    for (let i = 0; i < 360; i++) maxR = Math.max(maxR, edge(i * Math.PI / 180));
+    const fit = (PAD - 0.05) / maxR;      // чтобы край не упирался в границу спрайта
+
+    // высота: купол, сплющенный под форму контура
+    const step = 2 * PAD / size;
+    const hgt = new Float32Array(size * size);
+    const q = new Float32Array(size * size);
     for (let y = 0; y < size; y++) {
       for (let x = 0; x < size; x++) {
-        const dx = (x + 0.5) / size * 2 - 1;
-        const dy = (y + 0.5) / size * 2 - 1;
-        const r = Math.sqrt(dx * dx + dy * dy);
-        const i = (y * size + x) * 4;
-        if (r >= 1) { img.data[i + 3] = 0; continue; }
-        const h = Math.sqrt(1 - r * r);
-        img.data[i] = (dx * 0.5 + 0.5) * 255;
-        img.data[i + 1] = (dy * 0.5 + 0.5) * 255;
-        img.data[i + 2] = h * 255;
-        img.data[i + 3] = Math.min(1, (1 - r) / 0.12) * 255;
+        const dx = (x + 0.5) * step - PAD;
+        const dy = (y + 0.5) * step - PAD;
+        const qq = Math.hypot(dx, dy) / (edge(Math.atan2(dy, dx)) * fit);
+        q[y * size + x] = qq;
+        hgt[y * size + x] = qq < 1 ? Math.sqrt(1 - qq * qq) : 0;
+      }
+    }
+    const H = (x, y) => hgt[Math.min(size - 1, Math.max(0, y)) * size + Math.min(size - 1, Math.max(0, x))];
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const i = y * size + x, o = i * 4;
+        if (q[i] >= 1) { img.data[o + 3] = 0; continue; }
+        // нормаль из наклона купола (для круга совпадает с прежней формулой)
+        let nx = -(H(x + 1, y) - H(x - 1, y)) / (2 * step);
+        let ny = -(H(x, y + 1) - H(x, y - 1)) / (2 * step);
+        const len = Math.hypot(nx, ny, 1);
+        nx /= len; ny /= len;
+        img.data[o] = (nx * 0.5 + 0.5) * 255;
+        img.data[o + 1] = (ny * 0.5 + 0.5) * 255;
+        img.data[o + 2] = hgt[i] * 255;
+        img.data[o + 3] = Math.min(1, (1 - q[i]) / 0.12) * 255;
       }
     }
     ctx.putImageData(img, 0, 0);
@@ -130,7 +165,7 @@
     source: null,     // { css } или { photo }
   };
 
-  let canvas, gl, prog, tex = {}, sprite, dropCanvas, dropCtx, bgCanvas, blurCanvas;
+  let canvas, gl, prog, tex = {}, sprites = [], dropCanvas, dropCtx, bgCanvas, blurCanvas;
   let cssW = 0, cssH = 0, dpr = 1, raf = 0, last = 0, spawnTimer = 0, dragged = null, bgVersion = 0;
 
   function compile(type, src) {
@@ -182,7 +217,7 @@
       gl.uniform1i(gl.getUniformLocation(prog, 'uBlur'), 1);
       gl.uniform1i(gl.getUniformLocation(prog, 'uDrops'), 2);
       gl.uniform1f(gl.getUniformLocation(prog, 'uFog'), 0.45);
-      sprite = makeSprite(96);
+      sprites = Array.from({ length: SHAPES }, () => makeSprite(128));
       dropCanvas = document.createElement('canvas');
       dropCtx = dropCanvas.getContext('2d');
       bgCanvas = document.createElement('canvas');
@@ -247,16 +282,19 @@
   const rand = (a, b) => a + Math.random() * (b - a);
 
   function spawnDrop(x, y, r) {
-    rain.drops.push({ x, y, r, vy: 0, vx: 0, trail: 0, sticky: rand(0, 1) });
+    rain.drops.push({ x, y, r, vy: 0, vx: 0, trail: 0, sticky: rand(0, 1), ...look() });
     if (rain.drops.length > 60) rain.drops.shift();
   }
 
+  // своя форма и пропорции у каждой капли
+  const look = () => ({ s: Math.floor(Math.random() * SHAPES), w: rand(0.88, 1.12) });
+
   function spawnBead() {
-    rain.beads.push({ x: rand(0, cssW), y: rand(0, cssH), r: rand(1.2, 3.6) });
+    rain.beads.push({ x: rand(0, cssW), y: rand(0, cssH), r: rand(0.9, 2.6), ...look() });
   }
 
   function merge(a, b) {            // капля a поглощает b
-    a.r = Math.min(34, Math.sqrt(a.r * a.r + b.r * b.r * 0.8));
+    a.r = Math.min(34 * SIZE, Math.sqrt(a.r * a.r + b.r * b.r * 0.8));
   }
 
   function step(dt) {
@@ -265,7 +303,7 @@
     if (k > 0) {
       spawnTimer -= dt * 16.67;
       if (spawnTimer <= 0) {
-        spawnDrop(rand(0, cssW), rand(-20, cssH * 0.85), rand(5, 9 + 13 * k));
+        spawnDrop(rand(0, cssW), rand(-20, cssH * 0.85), rand(5, 9 + 13 * k) * SIZE);
         spawnTimer = 1300 - 1150 * k + rand(0, 300);
       }
       const maxBeads = Math.round(60 + 260 * k);
@@ -274,9 +312,9 @@
     for (const d of rain.drops) {
       if (d === dragged) continue;
       // крупные капли срываются вниз, мелкие висят
-      if (d.r > 10 && d.vy === 0 && Math.random() < 0.004 * dt * (d.r / 10) * (1.2 - d.sticky)) d.vy = 0.4;
+      if (d.r > 10 * SIZE && d.vy === 0 && Math.random() < 0.004 * dt * (d.r / (10 * SIZE)) * (1.2 - d.sticky)) d.vy = 0.4;
       if (d.vy > 0) {
-        d.vy = Math.min(d.vy + 0.045 * dt * (d.r / 14), 1.6 + d.r / 9);
+        d.vy = Math.min(d.vy + 0.045 * dt * (d.r / (14 * SIZE)), 1.6 + d.r / (9 * SIZE));
         if (Math.random() < 0.02 * dt) d.vy *= 0.35;                  // цепляется за стекло
         d.vx += (Math.random() - 0.5) * 0.12 * dt;
         d.vx *= 0.9;
@@ -285,8 +323,8 @@
         d.trail += d.vy * dt;
         if (d.trail > d.r * 0.75) {                                    // след из мелких капель
           d.trail = 0;
-          if (Math.random() < 0.8) rain.beads.push({ x: d.x + rand(-1, 1), y: d.y - d.r * 0.9, r: rand(0.2, 0.32) * d.r });
-          d.r = Math.max(4, d.r - 0.12);
+          if (Math.random() < 0.8) rain.beads.push({ x: d.x + rand(-1, 1), y: d.y - d.r * 0.9, r: rand(0.2, 0.32) * d.r, ...look() });
+          d.r = Math.max(4 * SIZE, d.r - 0.12 * SIZE);
         }
       }
     }
@@ -314,13 +352,12 @@
   function drawDrops() {
     const ctx = dropCtx;
     ctx.clearRect(0, 0, dropCanvas.width, dropCanvas.height);
-    for (const b of rain.beads) {
-      const s = b.r * 2 * SCALE;
-      ctx.drawImage(sprite, (b.x - b.r) * SCALE, (b.y - b.r) * SCALE, s, s);
-    }
+    const put = (o, cy, rx, ry) =>
+      ctx.drawImage(sprites[o.s], (o.x - rx * PAD) * SCALE, (cy - ry * PAD) * SCALE, rx * 2 * PAD * SCALE, ry * 2 * PAD * SCALE);
+    for (const b of rain.beads) put(b, b.y, b.r * b.w, b.r);
     for (const d of rain.drops) {
       const ry = d.r * (1 + Math.min(d.vy * 0.12, 0.45));            // в движении капля вытягивается
-      ctx.drawImage(sprite, (d.x - d.r) * SCALE, (d.y - ry * 1.1 + d.r * 0.1) * SCALE, d.r * 2 * SCALE, ry * 2 * SCALE);
+      put(d, d.y - (ry - d.r) * 0.1, d.r * d.w, ry);
     }
     upload(2, tex.drops, dropCanvas);
   }
@@ -359,7 +396,7 @@
     document.addEventListener('pointerdown', e => {
       if (!rain.enabled || !rain.ok || e.button !== 0 || e.target.closest(INTERACTIVE)) return;
       let d = dropAt(e.clientX, e.clientY);
-      if (!d) { spawnDrop(e.clientX, e.clientY, rand(10, 16)); d = rain.drops[rain.drops.length - 1]; }
+      if (!d) { spawnDrop(e.clientX, e.clientY, rand(10, 16) * SIZE); d = rain.drops[rain.drops.length - 1]; }
       dragged = d; d.vy = 0; d.vx = 0;
       ox = d.x - e.clientX; oy = d.y - e.clientY;
       document.documentElement.classList.add('rain-drag');
@@ -371,7 +408,7 @@
     });
     const release = () => {
       if (!dragged) return;
-      if (dragged.r > 10) dragged.vy = 0.3;   // отпущенная крупная капля стекает дальше
+      if (dragged.r > 10 * SIZE) dragged.vy = 0.3;   // отпущенная крупная капля стекает дальше
       dragged = null;
       document.documentElement.classList.remove('rain-drag');
     };

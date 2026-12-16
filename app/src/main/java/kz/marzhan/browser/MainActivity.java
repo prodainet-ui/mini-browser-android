@@ -30,6 +30,7 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.inputmethod.EditorInfo;
+import android.webkit.ConsoleMessage;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.URLUtil;
@@ -86,6 +87,9 @@ public class MainActivity extends Activity {
         boolean incognito;
         volatile String pageHost;     // сайт открытой страницы — для блокировки рекламы
         volatile int blocked;         // сколько запросов заблокировано на странице
+        boolean reader;               // открыт режим чтения
+        boolean readerable;           // страница похожа на статью — показываем кнопку режима чтения
+        String readerPage;            // адрес страницы (без #), для которой проверялась статья
     }
 
     static final String INCOGNITO_PROFILE = "incognito";
@@ -105,7 +109,7 @@ public class MainActivity extends Activity {
     private LinearLayout tabsList;
     private TextView tabsTitle;
     private TextView tabCount;
-    private ImageButton backBtn, forwardBtn, reloadBtn;
+    private ImageButton backBtn, forwardBtn, reloadBtn, readerBtn;
     private View findBar;
     private EditText findInput;
     private TextView findCount;
@@ -365,6 +369,7 @@ public class MainActivity extends Activity {
         backBtn = findViewById(R.id.back);
         forwardBtn = findViewById(R.id.forward);
         reloadBtn = findViewById(R.id.reload);
+        readerBtn = findViewById(R.id.readerBtn);
         findBar = findViewById(R.id.findBar);
         findInput = findViewById(R.id.findInput);
         findCount = findViewById(R.id.findCount);
@@ -390,6 +395,7 @@ public class MainActivity extends Activity {
             if (current.progress < 100) current.view.stopLoading();
             else current.view.reload();
         });
+        readerBtn.setOnClickListener(v -> toggleReader());
         findViewById(R.id.home).setOnClickListener(v -> { if (current != null) load(current, START_URL); });
         findViewById(R.id.tabsButton).setOnClickListener(v -> showTabs());
         findViewById(R.id.menu).setOnClickListener(this::showMenu);
@@ -702,6 +708,9 @@ public class MainActivity extends Activity {
             if (tab.pendingUrl != null) return;
             tab.pageHost = hostOf(url);
             tab.blocked = 0;
+            tab.reader = false;        // новая страница открывается в обычном виде
+            tab.readerable = false;
+            tab.readerPage = pageOf(url);
             tab.favicon = favicon;
             tab.progress = 0;
             if (tab == current) updateUi();
@@ -731,6 +740,7 @@ public class MainActivity extends Activity {
                 tab.title = "Новая вкладка";
                 injectStartData(tab);
             }
+            checkReaderable(tab);
             if (tab == current) updateUi();
         }
 
@@ -739,6 +749,14 @@ public class MainActivity extends Activity {
             if (tab.pendingUrl != null) return;
             if (!isReload && !tab.incognito && url != null && (url.startsWith("http://") || url.startsWith("https://")))
                 store.addHistory(url, view.getTitle());
+            // Сайт сменил статью без перезагрузки (адрес изменился не только после #) — выходим из режима чтения
+            String page = pageOf(url);
+            if (page != null && !page.equals(tab.readerPage)) {
+                tab.readerPage = page;
+                if (tab.reader) closeReader(tab);
+                tab.readerable = false;
+                view.postDelayed(() -> checkReaderable(tab), 1200);
+            }
             if (tab == current) updateUi();
         }
 
@@ -771,6 +789,15 @@ public class MainActivity extends Activity {
             tab.title = isStart(view.getUrl()) ? "Новая вкладка" : title;
             String url = view.getUrl();
             if (url != null && !tab.incognito) store.updateHistoryTitle(url, title);
+        }
+
+        // Кнопки на панели режима чтения (размер, шрифт, фон, «закрыть») сообщают о себе через консоль
+        @Override
+        public boolean onConsoleMessage(ConsoleMessage message) {
+            String text = message == null ? null : message.message();
+            if (text == null || !text.startsWith(READER_MSG)) return super.onConsoleMessage(message);
+            onReaderMessage(tab, text.substring(READER_MSG.length()));
+            return true;
         }
 
         @Override
@@ -1004,6 +1031,7 @@ public class MainActivity extends Activity {
         backBtn.setAlpha(back ? 1f : 0.35f);
         forwardBtn.setEnabled(forward);
         forwardBtn.setAlpha(forward ? 1f : 0.35f);
+        updateReaderButton();
         updateProgress();
         updateTabCount();
     }
@@ -1022,7 +1050,7 @@ public class MainActivity extends Activity {
     private static final int M_NEW_TAB = 1, M_BOOKMARK = 2, M_BOOKMARKS = 3, M_HISTORY = 4, M_FIND = 5,
             M_SHARE = 6, M_DESKTOP = 7, M_DOWNLOADS = 8, M_CLEAR = 9, M_ABOUT = 10,
             M_UPDATE = 13, M_PERF = 14,
-            M_INCOG = 15, M_ADBLOCK = 16, M_AD_SITE = 17, M_COOKIE = 18, M_STYLE = 19;
+            M_INCOG = 15, M_ADBLOCK = 16, M_AD_SITE = 17, M_COOKIE = 18, M_STYLE = 19, M_READER = 20;
 
     private void showMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
@@ -1037,6 +1065,8 @@ public class MainActivity extends Activity {
         m.add(0, M_HISTORY, 3, "История");
         m.add(0, M_DOWNLOADS, 4, "Загрузки");
         m.add(0, M_FIND, 5, "Найти на странице").setEnabled(web);
+        m.add(0, M_READER, 5, "Режим чтения").setCheckable(true)
+                .setChecked(current != null && current.reader).setEnabled(web);
         m.add(0, M_SHARE, 6, "Поделиться ссылкой").setEnabled(web);
         m.add(0, M_DESKTOP, 7, "Версия для ПК").setCheckable(true).setChecked(store.desktopMode());
         m.add(0, M_PERF, 7, "Производительный режим").setCheckable(true).setChecked(store.performance());
@@ -1059,6 +1089,7 @@ public class MainActivity extends Activity {
                 case M_HISTORY: showHistory(); break;
                 case M_DOWNLOADS: openDownloads(); break;
                 case M_FIND: openFind(); break;
+                case M_READER: toggleReader(); break;
                 case M_SHARE: share(url); break;
                 case M_DESKTOP: toggleDesktopMode(); break;
                 case M_PERF: togglePerformance(); break;
@@ -1294,6 +1325,150 @@ public class MainActivity extends Activity {
 
     // ───────────────────────────── Поиск по странице ─────────────────────────────
 
+    // ───────────────────────────── Режим чтения ─────────────────────────────
+    // Текст статьи без рекламы и лишнего — поверх страницы. Статью находит Readability (Mozilla),
+    // оформление — assets/reader/reader-view.js (тот же файл, что в версии для Windows).
+
+    static final String READER_MSG = "__glassreader__";
+    static final int[] READER_SIZES = {14, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 32};
+    private String readerableScript, readerOpenScript;
+
+    private String readAsset(String name) {
+        try (java.io.InputStream in = getAssets().open(name)) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toString("UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private static boolean isWeb(String url) {
+        return url != null && (url.startsWith("http://") || url.startsWith("https://"));
+    }
+
+    /** Адрес страницы без части после #. */
+    private static String pageOf(String url) {
+        if (url == null) return null;
+        int hash = url.indexOf('#');
+        return hash < 0 ? url : url.substring(0, hash);
+    }
+
+    private static boolean validReaderSize(int size) {
+        for (int s : READER_SIZES) if (s == size) return true;
+        return false;
+    }
+
+    private static String hex(int color) {
+        return String.format("#%06x", color & 0xFFFFFF);
+    }
+
+    private String readerOptions() {
+        int i = Math.max(0, java.util.Arrays.asList(PALETTE_IDS).indexOf(Store.palette(this)));
+        int size = validReaderSize(store.readerSize()) ? store.readerSize() : 18;
+        String font = "sans".equals(store.readerFont()) ? "sans" : "serif";
+        String bg = store.readerBg();
+        if (!java.util.Arrays.asList("auto", "light", "sepia", "dark").contains(bg)) bg = "auto";
+        try {
+            return new JSONObject()
+                    .put("size", size).put("font", font).put("bg", bg)
+                    .put("dark", isDark())
+                    .put("accent", hex(PALETTE_ACCENT_LIGHT[i]))
+                    .put("accentDark", hex(PALETTE_ACCENT_DARK[i]))
+                    .put("mobile", true)
+                    .toString();
+        } catch (Exception e) {
+            return "{}";
+        }
+    }
+
+    /** Похожа ли страница на статью — тогда рядом с адресной строкой появляется кнопка режима чтения. */
+    private void checkReaderable(Tab tab) {
+        if (tab.closed || tab.pendingUrl != null || !isWeb(tab.view.getUrl())) return;
+        if (readerableScript == null) readerableScript = readAsset("reader/Readability-readerable.js");
+        if (readerableScript.isEmpty()) return;
+        final String page = pageOf(tab.view.getUrl());
+        tab.view.evaluateJavascript("(function(){var module;" + readerableScript
+                + "\n;return isProbablyReaderable(document,{minContentLength:140,minScore:20});})()", result -> {
+            if (tab.closed || page == null || !page.equals(pageOf(tab.view.getUrl()))) return;
+            tab.readerable = "true".equals(result);
+            if (tab == current) updateReaderButton();
+        });
+    }
+
+    private void toggleReader() {
+        if (current == null) return;
+        if (current.reader) closeReader(current);
+        else openReader(current);
+    }
+
+    private void openReader(Tab tab) {
+        if (tab.closed || tab.pendingUrl != null || tab.reader || !isWeb(tab.view.getUrl())) return;
+        if (readerOpenScript == null) {
+            String readability = readAsset("reader/Readability.js");
+            String view = readAsset("reader/reader-view.js");
+            readerOpenScript = readability.isEmpty() || view.isEmpty() ? "" : readability + "\n;\n" + view;
+        }
+        if (readerOpenScript.isEmpty()) { toast("Режим чтения недоступен"); return; }
+        hideKeyboard();
+        address.clearFocus();
+        tab.view.evaluateJavascript("(function(){var module;" + readerOpenScript
+                + "\n;return window.__glassReader.open(" + readerOptions() + ");})()", result -> {
+            boolean ok = false;
+            try { ok = result != null && new JSONObject(result).optBoolean("ok"); } catch (Exception ignored) { }
+            if (tab.closed) return;
+            tab.reader = ok;
+            if (ok) tab.view.requestFocus();
+            if (tab == current) updateReaderButton();
+        });
+    }
+
+    private void closeReader(Tab tab) {
+        if (!tab.reader) return;
+        tab.reader = false;
+        if (!tab.closed) tab.view.evaluateJavascript("window.__glassReader ? window.__glassReader.close() : false", null);
+        if (tab == current) updateReaderButton();
+    }
+
+    /** Тема или размер поменялись — открытые статьи перекрашиваются сразу. */
+    private void refreshReaders(Tab except) {
+        String code = "window.__glassReader && window.__glassReader.apply(" + readerOptions() + ")";
+        for (Tab t : tabs) if (t.reader && t != except && !t.closed) t.view.evaluateJavascript(code, null);
+    }
+
+    private void onReaderMessage(Tab tab, String json) {
+        if (!tab.reader) return;
+        try {
+            JSONObject msg = new JSONObject(json);
+            String type = msg.optString("type");
+            if ("close".equals(type)) {
+                tab.reader = false;
+                if (tab == current) updateReaderButton();
+            } else if ("prefs".equals(type)) {
+                int size = msg.optInt("size", store.readerSize());
+                if (!validReaderSize(size)) size = store.readerSize();
+                String font = msg.optString("font");
+                if (!"serif".equals(font) && !"sans".equals(font)) font = store.readerFont();
+                String bg = msg.optString("bg");
+                if (!java.util.Arrays.asList("auto", "light", "sepia", "dark").contains(bg)) bg = store.readerBg();
+                store.setReader(size, font, bg);
+                refreshReaders(tab);   // другие вкладки в режиме чтения получают те же настройки
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void updateReaderButton() {
+        if (readerBtn == null || current == null) return;
+        boolean show = current.pendingUrl == null && (current.reader || current.readerable);
+        readerBtn.setVisibility(show ? View.VISIBLE : View.GONE);
+        readerBtn.setImageTintList(current.reader
+                ? android.content.res.ColorStateList.valueOf(themeColor(R.attr.gbAccent)) : null);
+        readerBtn.setContentDescription(current.reader ? "Выйти из режима чтения" : "Режим чтения");
+    }
+
     private void openFind() {
         hideTabs();
         findBar.setVisibility(View.VISIBLE);
@@ -1319,6 +1494,7 @@ public class MainActivity extends Activity {
         if (customView != null) { exitFullscreen(); return; }
         if (tabsOverlay.getVisibility() == View.VISIBLE) { hideTabs(); return; }
         if (findBar.getVisibility() == View.VISIBLE) { closeFind(); return; }
+        if (current != null && current.reader) { closeReader(current); return; }
         if (address.hasFocus()) { address.clearFocus(); hideKeyboard(); return; }
         if (current != null && current.view.canGoBack()) { current.view.goBack(); return; }
         if (tabs.size() > 1 && current != null) { closeTab(current); return; }
