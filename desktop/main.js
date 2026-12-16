@@ -108,7 +108,7 @@ function start() {
   bookmarks = readJson('bookmarks.json', []);
   settings = { theme: 'system', palette: 'default', glass: true, material: 'acrylic', glassAlpha: 0.58, performance: false, adblock: true, adblockAllow: [], cookieReject: true, cursor: 'system', ...readJson('settings.json', {}) };
   nativeTheme.themeSource = ['light', 'dark'].includes(settings.theme) ? settings.theme : 'system';
-  nativeTheme.on('updated', applyThemeColors);
+  nativeTheme.on('updated', () => { applyThemeColors(); refreshReaders(); });
   history = readJson('history.json', []);
 
   const ws = readJson('window.json', {});
@@ -350,9 +350,12 @@ function wireTab(tab) {
     if (settings.cookieReject === false || !/^https?:/i.test(wc.getURL())) return;
     wc.executeJavaScriptInIsolatedWorld(1001, [{ code: COOKIE_SCRIPT }]).catch(() => {});
   });
-  wc.on('did-stop-loading', () => { tab.loading = false; sendState(); });
+  wc.on('did-stop-loading', () => { tab.loading = false; sendState(); checkReaderable(tab); });
   wc.on('did-navigate', (_e, url) => {
     if (tab.pendingUrl) return;
+    tab.reader = false;        // новая страница открывается в обычном виде
+    tab.readerable = false;
+    tab.lastPageUrl = url;
     if (!url.startsWith('data:')) {
       tab.errorUrl = null;
       tab.favicon = null;
@@ -361,7 +364,22 @@ function wireTab(tab) {
     }
     sendState();
   });
-  wc.on('did-navigate-in-page', (_e, _url, isMainFrame) => { if (isMainFrame) sendState(); });
+  wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
+    if (!isMainFrame) return;
+    // Сайт сменил статью без перезагрузки (адрес изменился не только после #) — выходим из режима чтения
+    const page = u => String(u || '').split('#')[0];
+    if (page(url) !== page(tab.lastPageUrl)) {
+      if (tab.reader) closeReader(tab);
+      tab.readerable = false;
+      setTimeout(() => checkReaderable(tab), 1200);
+    }
+    tab.lastPageUrl = url;
+    sendState();
+  });
+  wc.on('console-message', (e, _level, message) => {
+    const text = typeof e?.message === 'string' ? e.message : message;
+    if (typeof text === 'string' && text.startsWith(READER_MSG)) onReaderMessage(tab, text);
+  });
   wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
     if (!isMainFrame || code === -3) return; // -3 — загрузка прервана (это не ошибка)
     tab.errorUrl = url;
@@ -439,6 +457,7 @@ function setTheme(theme) {
   settings.theme = theme;
   writeJson('settings.json', settings);
   nativeTheme.themeSource = theme; // system | light | dark — сайты тоже получают prefers-color-scheme
+  refreshReaders();
 }
 
 // Кнопки «свернуть / развернуть / закрыть» рисует Windows поверх прозрачной полосы вкладок.
@@ -467,6 +486,7 @@ function setPalette(id) {
   settings.palette = id;
   writeJson('settings.json', settings);
   chromeSend('palette', palette());
+  refreshReaders();
 }
 
 // ───── Стеклянный интерфейс: панель браузера прозрачная, под ней материал Windows 11 ─────
@@ -511,6 +531,8 @@ function unloadIdleTabs() {
     const url = t.wc.getURL();
     if (!/^https?:/i.test(url)) continue;
     t.pendingUrl = url;           // при открытии вкладка загрузится снова
+    t.reader = false;
+    t.readerable = false;
     t.wc.loadURL('about:blank').catch(() => {});
   }
   sendState();
@@ -682,6 +704,8 @@ function sendState() {
     tabs: tabs.map(x => ({ id: x.id, title: x.title, favicon: x.favicon, loading: x.loading && !x.pendingUrl, incognito: !!x.incognito })),
     incognito: !!t?.incognito,
     shield: shieldState(t),
+    reader: !!t?.reader,
+    readerable: !!t && !t.pendingUrl && (!!t.readerable || !!t.reader),
     activeId,
     url,
     secure: url.startsWith('https://'),
@@ -875,6 +899,10 @@ function mainMenuTemplate() {
       ],
     },
     { label: 'Найти на странице…', accelerator: 'Ctrl+F', click: openFind },
+    {
+      label: 'Режим чтения', type: 'checkbox', accelerator: 'F9', checked: !!activeTab()?.reader,
+      enabled: !!activeTab() && isWebPage(displayUrl(activeTab())), click: () => toggleReader(),
+    },
     { label: 'Печать…', accelerator: 'Ctrl+P', click: () => activeTab()?.wc.print() },
     { label: 'Во весь экран', accelerator: 'F11', click: () => setFullscreen(!fullscreen) },
     { label: 'Стиль…', click: openStylePage },
@@ -920,6 +948,103 @@ function newIncognitoTab() {
 const COOKIE_SCRIPT = (() => {
   try { return fs.readFileSync(path.join(__dirname, 'ui', 'cookie-reject.js'), 'utf8'); } catch { return ''; }
 })();
+
+// ───────────────────────────── Режим чтения ─────────────────────────────
+// Текст статьи без рекламы и лишнего — поверх страницы, в отдельном «мире» скриптов,
+// куда у самой страницы нет доступа. Статью находит Readability (Mozilla), оформление —
+// reader/reader-view.js (тот же файл, что в версии для Android).
+
+const READER_WORLD = 1002;
+const READER_MSG = '__glassreader__';
+const READER_SIZES = [14, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 32];
+const READER_BGS = ['auto', 'light', 'sepia', 'dark'];
+// Цвет акцента каждой цветовой темы (светлый и тёмный вариант) — для ссылок и кнопок в режиме чтения
+const READER_ACCENTS = {
+  default: ['#1a73e8', '#8ab4f8'], emerald: ['#188038', '#81c995'], ocean: ['#00838f', '#78d9ec'],
+  sunset: ['#c5511a', '#fcad70'], rose: ['#c2185b', '#f48fb1'], graphite: ['#3c4043', '#c4c7c5'],
+  aero: ['#1a8fd8', '#5ccbff'],
+};
+
+const readerSource = name => { try { return fs.readFileSync(path.join(__dirname, 'reader', name), 'utf8'); } catch { return ''; } };
+const READERABLE_SRC = readerSource('Readability-readerable.js');
+const READER_OPEN_SRC = readerSource('Readability.js') + '\n;\n' + readerSource('reader-view.js');
+const isWebPage = url => /^https?:/i.test(url || '');
+
+function readerPrefs() {
+  const r = settings.reader || {};
+  return {
+    size: READER_SIZES.includes(r.size) ? r.size : 19,
+    font: r.font === 'sans' ? 'sans' : 'serif',
+    bg: READER_BGS.includes(r.bg) ? r.bg : 'auto',
+  };
+}
+
+function readerOptions() {
+  const [accent, accentDark] = READER_ACCENTS[palette()] || READER_ACCENTS.default;
+  return { ...readerPrefs(), dark: nativeTheme.shouldUseDarkColors, accent, accentDark, mobile: false };
+}
+
+const runInReader = (tab, code) => (tab.wc.isDestroyed()
+  ? Promise.resolve(null)
+  : tab.wc.executeJavaScriptInIsolatedWorld(READER_WORLD, [{ code }]).catch(() => null));
+
+// Похожа ли страница на статью — тогда в адресной строке появляется кнопка режима чтения
+async function checkReaderable(tab) {
+  if (tab.pendingUrl || tab.wc.isDestroyed() || !isWebPage(tab.wc.getURL()) || !READERABLE_SRC) return;
+  const url = tab.wc.getURL();
+  const code = `(function(){var module;${READERABLE_SRC}\n;return isProbablyReaderable(document,{minContentLength:140,minScore:20});})()`;
+  const yes = await runInReader(tab, code);
+  if (tab.wc.isDestroyed() || tab.wc.getURL() !== url) return;
+  if (tab.readerable !== !!yes) { tab.readerable = !!yes; if (tab.id === activeId) sendState(); }
+}
+
+async function openReader(tab) {
+  if (!tab || tab.pendingUrl || tab.wc.isDestroyed() || !isWebPage(tab.wc.getURL()) || tab.reader) return;
+  const code = `(function(){var module;${READER_OPEN_SRC}\n;return window.__glassReader.open(${JSON.stringify(readerOptions())});})()`;
+  const res = await runInReader(tab, code);
+  tab.reader = !!(res && res.ok);
+  if (tab.reader) tab.wc.focus();
+  sendState();
+}
+
+function closeReader(tab) {
+  if (!tab || !tab.reader) return;
+  tab.reader = false;
+  runInReader(tab, 'window.__glassReader ? window.__glassReader.close() : false');
+  sendState();
+}
+
+function toggleReader(tab = activeTab()) {
+  if (!tab) return;
+  if (tab.reader) closeReader(tab);
+  else openReader(tab);
+}
+
+// Тема или цветовая тема поменялись — открытые статьи перекрашиваются сразу
+function refreshReaders() {
+  const code = `window.__glassReader && window.__glassReader.apply(${JSON.stringify(readerOptions())})`;
+  for (const t of tabs) if (t.reader) runInReader(t, code);
+}
+
+// Кнопки на панели режима чтения (размер, шрифт, фон, «закрыть») сообщают о себе через консоль
+function onReaderMessage(tab, text) {
+  if (!tab.reader) return;
+  let msg;
+  try { msg = JSON.parse(text.slice(READER_MSG.length)); } catch { return; }
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'close') { tab.reader = false; sendState(); return; }
+  if (msg.type !== 'prefs') return;
+  const cur = readerPrefs();
+  settings.reader = {
+    size: READER_SIZES.includes(msg.size) ? msg.size : cur.size,
+    font: msg.font === 'sans' || msg.font === 'serif' ? msg.font : cur.font,
+    bg: READER_BGS.includes(msg.bg) ? msg.bg : cur.bg,
+  };
+  saveLater('settings.json', settings);
+  // Другие вкладки в режиме чтения получают те же настройки
+  const code = `window.__glassReader && window.__glassReader.apply(${JSON.stringify(readerOptions())})`;
+  for (const t of tabs) if (t.reader && t !== tab) runInReader(t, code);
+}
 
 // ───────────────────────────── Блокировка рекламы ─────────────────────────────
 // Списки EasyList, EasyPrivacy и «раздражители» (в том числе баннеры cookie) от Ghostery.
@@ -1197,10 +1322,12 @@ function handleShortcut(input) {
   switch (code) {
     case 'F5': t?.wc.reload(); return true;
     case 'F6': focusAddress(); return true;
+    case 'F9': toggleReader(t); return true;
     case 'F11': setFullscreen(!fullscreen); return true;
     case 'F12': t?.wc.toggleDevTools(); return true;
     case 'Escape':
       if (findOpen) { closeFind(); return true; }
+      if (t?.reader) { closeReader(t); return true; }
       if (fullscreen) setFullscreen(false); // страница тоже получит Esc и выйдет из своего полноэкранного режима
       return false;
   }
@@ -1224,6 +1351,7 @@ const commands = {
   installUpdate: () => installUpdate(),
   shieldMenu: (x, y) => showShieldMenu(x, y),
   toggleBookmark,
+  toggleReader: () => toggleReader(),
 
   openBookmark: (i, inNewTab) => {
     const b = bookmarks[i];
