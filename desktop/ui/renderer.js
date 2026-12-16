@@ -12,6 +12,7 @@ const ICONS = {
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-5.5h4V20h4.5V9.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  reader: '<path d="M3.5 5.5c2.8-1.1 5.8-1 8.5 1 2.7-2 5.7-2.1 8.5-1V19c-2.8-1.1-5.8-1-8.5 1-2.7-2-5.7-2.1-8.5-1z"/><path d="M12 6.5V20"/>',
   star: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z"/>',
   download: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
   menu: '<circle cx="12" cy="5.5" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.7" fill="currentColor" stroke="none"/><circle cx="12" cy="18.5" r="1.7" fill="currentColor" stroke="none"/>',
@@ -94,6 +95,11 @@ function render() {
   const siteIcon = !state.url ? 'search' : state.secure ? 'lock' : 'info';
   if (site.dataset.icon !== siteIcon) setIcon(site, siteIcon);
   site.title = siteIcon === 'lock' ? 'Подключение защищено' : siteIcon === 'info' ? 'Подключение не защищено' : '';
+
+  const reader = $('reader');
+  reader.hidden = !state.readerable;
+  reader.classList.toggle('on', !!state.reader);
+  reader.title = state.reader ? 'Выйти из режима чтения (F9 или Esc)' : 'Режим чтения (F9)';
 
   const star = $('star');
   star.classList.toggle('on', !!state.bookmarked);
@@ -199,6 +205,7 @@ $('forward').addEventListener('click', () => api.send('forward'));
 $('reload').addEventListener('click', () => api.send(state?.loading ? 'stop' : 'reload'));
 $('home').addEventListener('click', () => api.send('home'));
 $('star').addEventListener('click', () => api.send('toggleBookmark'));
+$('reader').addEventListener('click', () => api.send('toggleReader'));
 $('zoom').addEventListener('click', () => api.send('resetZoom'));
 $('shield').addEventListener('click', e => { const r = e.currentTarget.getBoundingClientRect(); api.send('shieldMenu', Math.round(r.left), Math.round(r.bottom + 2)); });
 $('menu').addEventListener('click', e => openPopup(e.currentTarget, 'menu'));
