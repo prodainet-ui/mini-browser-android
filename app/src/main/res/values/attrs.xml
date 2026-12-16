@@ -8,6 +8,13 @@
     <attr name="gbLine" format="color" />
     <attr name="gbOverlay" format="color" />
     <attr name="gbTabActive" format="color" />
+    <!-- Текст, подсказки и значки панелей. По умолчанию — @color/text, @color/muted, @color/icon -->
+    <attr name="gbText" format="color" />
+    <attr name="gbMuted" format="color" />
+    <attr name="gbIcon" format="color" />
+    <!-- Цвет системных полос, если он должен отличаться от gbBar (у Frutiger Aero — в тон глянцу панелей) -->
+    <attr name="gbStatusBar" format="color" />
+    <attr name="gbNavBar" format="color" />
     <!-- Фоны панелей и полей. Обычно однотонные (bar_bg, address_bg, pill_bg),
          у темы Frutiger Aero — глянцевые градиенты aero_*.xml -->
     <attr name="gbTopBg" format="reference" />

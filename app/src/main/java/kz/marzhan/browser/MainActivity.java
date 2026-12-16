@@ -7,9 +7,11 @@ import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -170,6 +172,47 @@ public class MainActivity extends Activity {
         return v.resourceId != 0 ? getColor(v.resourceId) : v.data;
     }
 
+    /** Цвет из темы, а если палитра его не задаёт — запасной. */
+    private int themeColorOr(int attr, int fallback) {
+        TypedValue v = new TypedValue();
+        if (!getTheme().resolveAttribute(attr, v, true)) return fallback;
+        return v.resourceId != 0 ? getColor(v.resourceId) : v.data;
+    }
+
+    /** Текст, подсказки и значки панелей в цветах темы. У Frutiger Aero — тёмно-синие вместо серых. */
+    private void applyThemeColors() {
+        int text = themeColor(R.attr.gbText);
+        int muted = themeColor(R.attr.gbMuted);
+        int icon = themeColor(R.attr.gbIcon);
+        for (int id : new int[]{R.id.address, R.id.findInput}) {
+            TextView field = findViewById(id);
+            field.setTextColor(text);
+            field.setHintTextColor(muted);
+        }
+        ((TextView) findViewById(R.id.findCount)).setTextColor(muted);
+        ((TextView) findViewById(R.id.tabsTitle)).setTextColor(text);
+        // Белая надпись на аква-кнопке светлой Aero — с тёмной тенью, как на Windows
+        if ("aero".equals(Store.palette(this)) && !isDark()) {
+            ((TextView) findViewById(R.id.newTabFromList)).setShadowLayer(dp(2), 0, dp(1), 0x660A4A7A);
+        }
+        if (icon == getColor(R.color.icon)) return; // обычные значки остаются как в разметке
+        tintIcons(findViewById(android.R.id.content), ColorStateList.valueOf(icon));
+        TextView count = findViewById(R.id.tabCount);
+        count.setTextColor(icon);
+        Drawable frame = count.getBackground().mutate();
+        if (frame instanceof GradientDrawable) ((GradientDrawable) frame).setStroke(dp(2), icon);
+    }
+
+    /** Перекрашивает значки всех кнопок внутри v (и тех, что сменят картинку позже). */
+    private static void tintIcons(View v, ColorStateList tint) {
+        if (v instanceof ImageButton) {
+            ((ImageButton) v).setImageTintList(tint);
+        } else if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) tintIcons(g.getChildAt(i), tint);
+        }
+    }
+
     /** Ресурс (например, фон-drawable) из текущей темы (с учётом палитры). */
     private int themeRes(int attr) {
         TypedValue v = new TypedValue();
@@ -297,10 +340,11 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         startedDark = isDark();
         int bar = themeColor(R.attr.gbBar);
-        getWindow().setStatusBarColor(bar);
-        getWindow().setNavigationBarColor(bar);
+        getWindow().setStatusBarColor(themeColorOr(R.attr.gbStatusBar, bar));
+        getWindow().setNavigationBarColor(themeColorOr(R.attr.gbNavBar, bar));
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bar));
         setContentView(R.layout.activity_main);
+        applyThemeColors();
         store = new Store(this);
         adblockOn = store.adblock();
         adAllowed = store.adAllowed();
@@ -560,7 +604,7 @@ public class MainActivity extends Activity {
             title.setText(t.title);
             title.setSingleLine(true);
             title.setEllipsize(TextUtils.TruncateAt.END);
-            title.setTextColor(getColor(R.color.text));
+            title.setTextColor(themeColor(R.attr.gbText));
             title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
             title.setTypeface(Typeface.DEFAULT, t == current ? Typeface.BOLD : Typeface.NORMAL);
             TextView sub = new TextView(this);
@@ -570,7 +614,7 @@ public class MainActivity extends Activity {
             if (t.incognito) title.setTextColor(getColor(R.color.incog));
             sub.setSingleLine(true);
             sub.setEllipsize(TextUtils.TruncateAt.END);
-            sub.setTextColor(getColor(R.color.muted));
+            sub.setTextColor(themeColor(R.attr.gbMuted));
             sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             texts.addView(title);
             texts.addView(sub);
@@ -578,6 +622,7 @@ public class MainActivity extends Activity {
 
             ImageButton close = new ImageButton(this);
             close.setImageResource(R.drawable.ic_close);
+            close.setImageTintList(ColorStateList.valueOf(themeColor(R.attr.gbIcon)));
             close.setBackgroundResource(R.drawable.round_ripple);
             close.setContentDescription("Закрыть вкладку");
             close.setOnClickListener(v -> closeTab(t));

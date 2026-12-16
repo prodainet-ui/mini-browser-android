@@ -1,19 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Frutiger Aero: верхняя панель — небесный градиент и глянцевый блик в верхней половине -->
+<!-- Frutiger Aero: верхняя панель — небо как у полосы вкладок на Windows
+     (светлее сверху, насыщеннее снизу) и глянцевый блик с чёткой границей посередине.
+     Верхний край блика совпадает с цветом строки состояния (gbStatusBar), поэтому шва нет. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item>
         <shape android:shape="rectangle">
-            <gradient android:angle="270" android:startColor="#EAF8FF" android:endColor="#BDE5F8" />
+            <gradient android:angle="270" android:startColor="#E6F7FF" android:centerColor="#C4E8FA" android:endColor="#A6DBF5" />
         </shape>
     </item>
     <item android:gravity="top|fill_horizontal" android:height="30dp">
         <shape android:shape="rectangle">
-            <gradient android:angle="270" android:startColor="#C8FFFFFF" android:endColor="#1AFFFFFF" />
+            <gradient android:angle="270" android:startColor="#D9FFFFFF" android:endColor="#59FFFFFF" />
         </shape>
     </item>
     <item android:gravity="bottom|fill_horizontal" android:height="1dp">
         <shape android:shape="rectangle">
-            <solid android:color="#8CC9E8" />
+            <solid android:color="#86C3E2" />
         </shape>
     </item>
 </layer-list>
