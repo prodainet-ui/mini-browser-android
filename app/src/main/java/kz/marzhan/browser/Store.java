@@ -242,6 +242,24 @@ final class Store {
         prefs.edit().putBoolean("performance", on).apply();
     }
 
+    // ───── Режим чтения: размер текста, шрифт и фон ─────
+
+    int readerSize() {
+        return prefs.getInt("readerSize", 18);
+    }
+
+    String readerFont() {
+        return prefs.getString("readerFont", "serif");
+    }
+
+    String readerBg() {
+        return prefs.getString("readerBg", "auto");
+    }
+
+    void setReader(int size, String font, String bg) {
+        prefs.edit().putInt("readerSize", size).putString("readerFont", font).putString("readerBg", bg).apply();
+    }
+
     boolean desktopMode() {
         return prefs.getBoolean("desktopMode", false);
     }

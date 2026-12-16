@@ -1,7 +1,7 @@
 {
   "name": "minibrowser",
   "productName": "MiniBrowser",
-  "version": "1.10.3",
+  "version": "1.11.1",
   "description": "Glassbrowser",
   "main": "main.js",
   "author": "Marzhan",
@@ -27,6 +27,7 @@
       "preload.js",
       "start-preload.js",
       "cursors.js",
+      "reader/**",
       "ui/**",
       "package.json"
     ],
