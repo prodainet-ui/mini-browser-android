@@ -54,9 +54,16 @@
         <item name="gbField">#FFFFFF</item>
         <item name="gbAccent">#1A8FD8</item>
         <item name="gbOnAccent">#FFFFFF</item>
-        <item name="gbLine">#9FD4EE</item>
+        <item name="gbLine">#A9D8EE</item>
         <item name="gbOverlay">#DDF1FB</item>
         <item name="gbTabActive">#D3EEFB</item>
+        <!-- Тёмно-синие текст и значки, как в светлой Aero на Windows, вместо серых -->
+        <item name="gbText">#0F2A3D</item>
+        <item name="gbMuted">#4A6B80</item>
+        <item name="gbIcon">#1F4A66</item>
+        <!-- Строка состояния — в цвет верхнего края глянца, полоса жестов — в цвет низа нижней панели -->
+        <item name="gbStatusBar">#FBFEFF</item>
+        <item name="gbNavBar">#DDF1FB</item>
         <item name="gbTopBg">@drawable/aero_top</item>
         <item name="gbBottomBg">@drawable/aero_bottom</item>
         <item name="gbAddressBg">@drawable/aero_address</item>
