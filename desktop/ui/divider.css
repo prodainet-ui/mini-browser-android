@@ -1,0 +1,32 @@
+/* Разделитель параллельного просмотра: тонкая полоса между двумя страницами */
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: transparent;
+  user-select: none;
+}
+body.drag, body.drag * { cursor: col-resize !important; }
+
+#bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 8px;
+  cursor: col-resize;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#grip {
+  width: 4px;
+  height: 44px;
+  border-radius: 2px;
+  background: rgba(95, 99, 104, .45);
+  transition: background .15s, height .15s;
+}
+@media (prefers-color-scheme: dark) {
+  #grip { background: rgba(232, 234, 237, .35); }
+}
+#bar:hover #grip, body.drag #grip { background: var(--accent, #1a73e8); height: 64px; }

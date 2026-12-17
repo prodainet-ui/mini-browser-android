@@ -70,6 +70,9 @@ let settings = { theme: 'system' };
 let history = [];
 const closedTabs = [];
 const downloads = [];
+let split = null;           // параллельный просмотр: { a: id левой вкладки, b: id правой, ratio: доля левой }
+let divider = null;         // разделитель между двумя страницами
+let splitDragging = false;
 
 const activeTab = () => tabs.find(t => t.id === activeId) || null;
 const canGoBack = wc => !!wc && !wc.isDestroyed() && wc.navigationHistory.canGoBack();
@@ -108,7 +111,7 @@ function start() {
   bookmarks = readJson('bookmarks.json', []);
   settings = { theme: 'system', palette: 'default', glass: true, material: 'acrylic', glassAlpha: 0.58, performance: false, adblock: true, adblockAllow: [], cookieReject: true, cursor: 'system', ...readJson('settings.json', {}) };
   nativeTheme.themeSource = ['light', 'dark'].includes(settings.theme) ? settings.theme : 'system';
-  nativeTheme.on('updated', () => { applyThemeColors(); refreshReaders(); });
+  nativeTheme.on('updated', () => { applyThemeColors(); refreshReaders(); if (split) layout(); });
   history = readJson('history.json', []);
 
   const ws = readJson('window.json', {});
@@ -208,19 +211,26 @@ function restoreSession() {
   const saved2url = u => (u === 'start' ? START_URL : u === 'style' ? STYLE_URL : u);
   list.forEach((t, i) => createTab(saved2url(t.url),
     { activate: false, lazy: i !== active, title: t.url === 'start' ? 'Новая вкладка' : t.url === 'style' ? 'Стиль' : t.title }));
+  const sp = saved.split;
+  if (sp && Number.isInteger(sp.a) && Number.isInteger(sp.b) && sp.a !== sp.b && tabs[sp.a] && tabs[sp.b])
+    split = { a: tabs[sp.a].id, b: tabs[sp.b].id, ratio: splitRatio() };
   activateTab(tabs[active].id);
 }
 
 function saveAll() {
   if (!win) return;
+  const saved = tabs.filter(t => !t.incognito)
+    .map(t => {
+      const u = t.pendingUrl || t.wc.getURL();
+      return { tab: t, url: isStartUrl(u) ? 'start' : isStyleUrl(u) ? 'style' : displayUrl(t), title: t.title };
+    })
+    .filter(t => t.url);
+  const savedIndex = id => saved.findIndex(e => e.tab.id === id);
+  const sp = split && { a: savedIndex(split.a), b: savedIndex(split.b) };
   writeJson('session.json', {
-    active: Math.max(0, tabs.findIndex(t => t.id === activeId)),
-    tabs: tabs.filter(t => !t.incognito)
-      .map(t => {
-        const u = t.pendingUrl || t.wc.getURL();
-        return { url: isStartUrl(u) ? 'start' : isStyleUrl(u) ? 'style' : displayUrl(t), title: t.title };
-      })
-      .filter(t => t.url),
+    active: Math.max(0, savedIndex(activeId)),
+    tabs: saved.map(({ url, title }) => ({ url, title })),
+    ...(sp && sp.a >= 0 && sp.b >= 0 ? { split: sp } : {}),
   });
   const b = win.getNormalBounds();
   writeJson('window.json', { ...b, maximized: win.isMaximized() });
@@ -286,6 +296,8 @@ function activateTab(id, focusPage = false) {
   tab.lastActive = Date.now();
   activeId = id;
   if (tab.pendingUrl) loadInTab(tab, tab.pendingUrl);
+  const partner = splitPartner(id);
+  if (partner) { partner.lastActive = Date.now(); if (partner.pendingUrl) loadInTab(partner, partner.pendingUrl); }
   layout();
   sendState();
   if (focusPage) tab.wc.focus();
@@ -294,6 +306,8 @@ function activateTab(id, focusPage = false) {
 function closeTab(id) {
   const i = tabs.findIndex(t => t.id === id);
   if (i < 0) return;
+  const partner = splitPartner(id);
+  if (partner) split = null;           // вторая страница остаётся обычной вкладкой
   const [tab] = tabs.splice(i, 1);
   const url = displayUrl(tab);
   if (url && !tab.incognito) {
@@ -312,8 +326,8 @@ function closeTab(id) {
   }
 
   if (!tabs.length) { newTabFocused(); return; }
-  if (activeId === id) activateTab(tabs[Math.min(i, tabs.length - 1)].id, true);
-  else sendState();
+  if (activeId === id) activateTab((partner || tabs[Math.min(i, tabs.length - 1)]).id, true);
+  else { layout(); sendState(); }
 }
 
 function newTabFocused() {
@@ -402,6 +416,8 @@ function wireTab(tab) {
   });
 
   wc.on('context-menu', (_e, params) => showContextMenu(tab, params));
+  // Щелчок по второй странице параллельного просмотра делает её текущей (адресная строка — для неё)
+  wc.on('focus', () => { if (tab.id !== activeId && splitShown() && splitPartner(tab.id)?.id === activeId) activateTab(tab.id); });
   wc.once('destroyed', () => cursorKeys.delete(wc));
   wc.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
   wc.on('enter-html-full-screen', () => setFullscreen(true));
@@ -487,6 +503,7 @@ function setPalette(id) {
   writeJson('settings.json', settings);
   chromeSend('palette', palette());
   refreshReaders();
+  if (split) layout();
 }
 
 // ───── Стеклянный интерфейс: панель браузера прозрачная, под ней материал Windows 11 ─────
@@ -526,6 +543,7 @@ function unloadIdleTabs() {
   const now = Date.now();
   for (const t of tabs) {
     if (t.id === activeId || t.pendingUrl || t.wc.isDestroyed()) continue;
+    if (splitShown() && splitPartner(t.id)?.id === activeId) continue;   // видна рядом с текущей
     if (now - (t.lastActive || now) < UNLOAD_AFTER_MS) continue;
     if (t.loading || t.wc.isCurrentlyAudible()) continue;
     const url = t.wc.getURL();
@@ -670,13 +688,150 @@ function layout() {
   if (!win) return;
   const { width, height } = win.getContentBounds();
   const top = fullscreen ? 0 : CHROME_HEIGHT + (findOpen ? FIND_HEIGHT : 0);
+  const h = Math.max(0, height - top);
   chrome.setVisible(!fullscreen);
   chrome.setBounds({ x: 0, y: 0, width, height: top });
-  for (const t of tabs) {
-    t.view.setBounds({ x: 0, y: top, width, height: Math.max(0, height - top) });
-    t.view.setVisible(t.id === activeId);
+
+  if (!splitShown()) {
+    for (const t of tabs) {
+      t.view.setBounds({ x: 0, y: top, width, height: h });
+      t.view.setVisible(t.id === activeId);
+    }
+    if (divider) divider.setVisible(false);
+    chromeSend('split', null);
+    return;
   }
+
+  // Параллельный просмотр: две страницы рядом, между ними — разделитель
+  const avail = Math.max(0, width - SPLIT_GAP);
+  const minW = Math.min(SPLIT_MIN_WIDTH, Math.floor(avail / 2));
+  const left = Math.round(Math.min(avail - minW, Math.max(minW, avail * split.ratio)));
+  const rects = {
+    [split.a]: { x: 0, y: top, width: left, height: h },
+    [split.b]: { x: left + SPLIT_GAP, y: top, width: avail - left, height: h },
+  };
+  for (const t of tabs) {
+    const r = rects[t.id];
+    t.view.setBounds(r || { x: 0, y: top, width, height: h });
+    t.view.setVisible(!!r);
+  }
+  ensureDivider();
+  // Во время перетаскивания разделитель накрывает обе страницы, чтобы они не перехватывали мышь
+  divider.setBounds(splitDragging ? { x: 0, y: top, width, height: h } : { x: left, y: top, width: SPLIT_GAP, height: h });
+  divider.setVisible(true);
+  const [accent, accentDark] = READER_ACCENTS[palette()] || READER_ACCENTS.default;
+  divider.webContents.send('bar', {
+    x: splitDragging ? left : 0, width: SPLIT_GAP, dragging: splitDragging,
+    accent: nativeTheme.shouldUseDarkColors ? accentDark : accent,
+  });
+  const leftActive = activeId === split.a;
+  chromeSend('split', leftActive ? { x: 0, width: left } : { x: left + SPLIT_GAP, width: avail - left });
 }
+
+// ───────────────────────────── Параллельный просмотр ─────────────────────────────
+// Две вкладки рядом в одном окне. Текущая — та, по которой щёлкнули последней: для неё работают
+// адресная строка, кнопки и горячие клавиши. Переход на другую вкладку показывает её одну,
+// а возврат на любую из пары снова открывает обе.
+
+const SPLIT_GAP = 8;
+const SPLIT_MIN_WIDTH = 240;
+const DIVIDER_URL = pathToFileURL(path.join(__dirname, 'ui', 'divider.html')).href;
+
+const splitRatio = () => (Number.isFinite(settings.splitRatio) ? Math.min(0.85, Math.max(0.15, settings.splitRatio)) : 0.5);
+
+function splitPartner(id) {
+  if (!split) return null;
+  const other = id === split.a ? split.b : id === split.b ? split.a : null;
+  return other == null ? null : tabs.find(t => t.id === other) || null;
+}
+
+function splitShown() {
+  return !!split && !fullscreen && !!splitPartner(activeId);
+}
+
+function ensureDivider() {
+  if (divider) return;
+  divider = new WebContentsView({
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true },
+  });
+  divider.setBackgroundColor('#00000000');
+  divider.webContents.loadURL(DIVIDER_URL);
+  divider.webContents.on('did-finish-load', layout);
+  divider.webContents.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
+  win.contentView.addChildView(divider);
+}
+
+// Открыть рядом с текущей вкладкой: уже открытую вкладку или новую начальную страницу
+function openSplit(withId = null) {
+  const cur = activeTab();
+  if (!cur) return;
+  if (split) split = null;
+  let other = withId != null ? tabs.find(t => t.id === withId && t.id !== cur.id) : null;
+  const fresh = !other;
+  if (fresh) other = createTab(HOME, { activate: false, index: tabs.indexOf(cur) + 1, incognito: cur.incognito, title: cur.incognito ? 'Инкогнито' : undefined });
+  split = { a: cur.id, b: other.id, ratio: splitRatio() };
+  if (fresh) { activateTab(other.id); focusAddress(); }
+  else activateTab(other.id, true);
+  if (divider) win.contentView.addChildView(divider);   // поверх новых вкладок
+}
+
+function closeSplit() {
+  if (!split) return;
+  split = null;
+  splitDragging = false;
+  layout();
+  sendState();
+}
+
+function toggleSplit() {
+  if (splitShown()) closeSplit();
+  else openSplit();
+}
+
+function swapSplit() {
+  if (!split) return;
+  split = { ...split, a: split.b, b: split.a, ratio: 1 - split.ratio };
+  layout();
+}
+
+// Ссылка открывается во второй половине (или создаёт параллельный просмотр)
+function openLinkBeside(tab, url) {
+  const partner = splitShown() ? splitPartner(tab.id) : null;
+  if (partner) { loadInTab(partner, url); activateTab(partner.id, true); return; }
+  const t = createTab(url, { activate: false, index: tabs.indexOf(tab) + 1, incognito: tab.incognito });
+  activateTab(tab.id);
+  openSplit(t.id);
+}
+
+const dividerCommands = {
+  splitDragStart: () => {
+    if (!splitShown()) return;
+    splitDragging = true;
+    win.contentView.addChildView(divider);   // поверх страниц
+    layout();
+  },
+  splitDrag: () => {
+    if (!splitDragging || !split) return;
+    const area = win.getContentBounds();
+    const x = screen.getCursorScreenPoint().x - area.x;
+    const avail = Math.max(1, area.width - SPLIT_GAP);
+    split.ratio = Math.min(0.85, Math.max(0.15, (x - SPLIT_GAP / 2) / avail));
+    layout();
+  },
+  splitDragEnd: () => {
+    if (!splitDragging) return;
+    splitDragging = false;
+    if (split) { settings.splitRatio = split.ratio; saveLater('settings.json', settings); }
+    layout();
+  },
+  splitReset: () => {
+    if (!split) return;
+    split.ratio = 0.5;
+    settings.splitRatio = 0.5;
+    saveLater('settings.json', settings);
+    layout();
+  },
+};
 
 function setFullscreen(on) {
   if (fullscreen === on) return;
@@ -701,7 +856,8 @@ function sendState() {
   const received = active.reduce((s, d) => s + (d.received || 0), 0);
 
   chromeSend('state', {
-    tabs: tabs.map(x => ({ id: x.id, title: x.title, favicon: x.favicon, loading: x.loading && !x.pendingUrl, incognito: !!x.incognito })),
+    tabs: tabs.map(x => ({ id: x.id, title: x.title, favicon: x.favicon, loading: x.loading && !x.pendingUrl, incognito: !!x.incognito, split: !!splitPartner(x.id) })),
+    split: splitShown(),
     incognito: !!t?.incognito,
     shield: shieldState(t),
     reader: !!t?.reader,
@@ -899,6 +1055,7 @@ function mainMenuTemplate() {
       ],
     },
     { label: 'Найти на странице…', accelerator: 'Ctrl+F', click: openFind },
+    { label: 'Параллельный просмотр', type: 'checkbox', accelerator: 'Ctrl+Shift+S', checked: splitShown(), enabled: !!activeTab(), click: toggleSplit },
     {
       label: 'Режим чтения', type: 'checkbox', accelerator: 'F9', checked: !!activeTab()?.reader,
       enabled: !!activeTab() && isWebPage(displayUrl(activeTab())), click: () => toggleReader(),
@@ -1225,6 +1382,7 @@ function showContextMenu(tab, p) {
   if (p.linkURL) {
     items.push(
       { label: 'Открыть ссылку в новой вкладке', click: () => createTab(p.linkURL, { activate: false, index: nextIndex() }) },
+      { label: 'Открыть ссылку рядом', click: () => openLinkBeside(tab, p.linkURL) },
       { label: 'Копировать адрес ссылки', click: () => clipboard.writeText(p.linkURL) },
     );
     sep();
@@ -1284,6 +1442,7 @@ function handleShortcut(input) {
     switch (code) {
       case 'KeyT': shift ? reopenClosedTab() : newTabFocused(); return true;
       case 'KeyN': if (shift) { newIncognitoTab(); return true; } return false;
+      case 'KeyS': if (shift) { toggleSplit(); return true; } return false;
       case 'KeyW': case 'F4': if (t) closeTab(t.id); return true;
       case 'KeyL': focusAddress(); return true;
       case 'KeyR': if (t) shift ? t.wc.reloadIgnoringCache() : t.wc.reload(); return true;
@@ -1352,6 +1511,7 @@ const commands = {
   shieldMenu: (x, y) => showShieldMenu(x, y),
   toggleBookmark,
   toggleReader: () => toggleReader(),
+  toggleSplit,
 
   openBookmark: (i, inNewTab) => {
     const b = bookmarks[i];
@@ -1391,6 +1551,17 @@ const commands = {
       { label: 'Обновить', click: () => (tab.pendingUrl ? activateTab(tab.id) : tab.wc.reload()) },
       { label: 'Дублировать', click: () => createTab(displayUrl(tab) || HOME, { index: i + 1 }) },
       { type: 'separator' },
+      ...(splitPartner(tab.id) ? [
+        { label: 'Поменять страницы местами', click: swapSplit },
+        { label: 'Закрыть параллельный просмотр', click: closeSplit },
+        { type: 'separator' },
+      ] : tab.id !== activeId && activeTab() ? [
+        { label: 'Открыть рядом с текущей вкладкой', click: () => openSplit(tab.id) },
+        { type: 'separator' },
+      ] : [
+        { label: 'Открыть рядом новую вкладку', click: () => { activateTab(tab.id); openSplit(); } },
+        { type: 'separator' },
+      ]),
       { label: 'Закрыть', accelerator: 'Ctrl+W', click: () => closeTab(tab.id) },
       { label: 'Закрыть другие вкладки', enabled: tabs.length > 1, click: () => tabs.filter(t => t !== tab).forEach(t => closeTab(t.id)) },
       { label: 'Закрыть вкладки справа', enabled: i < tabs.length - 1, click: () => tabs.slice(i + 1).forEach(t => closeTab(t.id)) },
@@ -1415,6 +1586,8 @@ const commands = {
 };
 
 ipcMain.on('cmd', (e, name, ...args) => {
+  // Разделитель параллельного просмотра может только двигаться
+  if (divider && e.sender === divider.webContents) { if (Object.hasOwn(dividerCommands, name)) dividerCommands[name](); return; }
   if (!chrome || e.sender !== chrome.webContents) return; // принимаем команды только от своей панели
   const fn = commands[name];
   if (fn) fn(...args);
