@@ -43,6 +43,14 @@
             android:visibility="gone" />
 
         <ImageButton
+            android:id="@+id/splitBtn"
+            android:layout_width="44dp"
+            android:layout_height="48dp"
+            android:background="@drawable/round_ripple"
+            android:contentDescription="Параллельный просмотр"
+            android:src="@drawable/ic_split" />
+
+        <ImageButton
             android:id="@+id/reload"
             android:layout_width="48dp"
             android:layout_height="48dp"
