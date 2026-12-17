@@ -8,6 +8,10 @@ if (location.protocol === 'file:' && /\/ui\/start\.html$/.test(location.pathname
     topSites: () => ipcRenderer.invoke('start:top-sites'),
     rates: () => ipcRenderer.invoke('start:rates'),
     perf: () => ipcRenderer.invoke('start:perf'),
+    splitTabs: () => ipcRenderer.invoke('start:split-tabs'),
+    splitPick: id => ipcRenderer.send('start:split-pick', id),
+    splitCancel: () => ipcRenderer.send('start:split-cancel'),
+    onSplitTabs: handler => ipcRenderer.on('start:split-tabs-changed', () => handler()),
   });
 }
 

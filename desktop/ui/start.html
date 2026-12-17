@@ -15,6 +15,17 @@
   <canvas id="rain" aria-hidden="true" hidden></canvas>
 
   <main>
+    <section id="split-pick" class="card" hidden aria-label="Что открыть рядом">
+      <header>
+        <span>Открыть рядом</span>
+        <button id="split-pick-close" type="button" title="Закрыть параллельный просмотр" aria-label="Закрыть параллельный просмотр">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </header>
+      <div id="split-pick-list" role="list"></div>
+      <p class="hint-small">Или найдите сайт в строке поиска ниже.</p>
+    </section>
+
     <section id="hero">
       <div id="clock">--:--</div>
       <div id="date"></div>

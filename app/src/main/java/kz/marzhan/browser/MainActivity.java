@@ -1696,7 +1696,31 @@ public class MainActivity extends Activity {
     private void toggleSplit() {
         hideTabs();
         if (splitShown()) closeSplit();
-        else openSplit(null);
+        else pickForSplit();
+    }
+
+    /** Что открыть во второй половине: новую вкладку или одну из уже открытых. */
+    private void pickForSplit() {
+        if (current == null) return;
+        List<Tab> others = new ArrayList<>();
+        for (Tab t : tabs) if (t != current && !t.closed) others.add(t);
+        if (others.isEmpty()) { openSplit(null); return; }
+        List<String> names = new ArrayList<>();
+        names.add("Новая вкладка");
+        for (Tab t : others) {
+            String host = Uri.parse(displayUrl(t)).getHost();
+            String title = t.title == null || t.title.isEmpty() ? "Новая вкладка" : t.title;
+            names.add(host == null || host.isEmpty() || host.equals(title) ? title : title + " · " + host.replaceFirst("^www\\.", ""));
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Что открыть рядом?")
+                .setItems(names.toArray(new String[0]), (d, which) -> {
+                    if (current == null) return;
+                    Tab pick = which == 0 ? null : others.get(which - 1);
+                    openSplit(pick == null || pick.closed ? null : pick);
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
     }
 
     private void swapSplit() {
