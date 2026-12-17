@@ -485,6 +485,55 @@ if (location.hash === '#incognito') {
   document.querySelector('#hero').append(note);
 }
 
+// Параллельный просмотр: на новой странице рядом — выбор уже открытой вкладки
+let splitPickTimer = 0;
+function renderSplitPick() {
+  if (!bridge || !bridge.splitTabs) return;
+  bridge.splitTabs().then(list => {
+    const box = $('split-pick');
+    const items = $('split-pick-list');
+    if (!Array.isArray(list) || !list.length) { box.hidden = true; return; }
+    items.textContent = '';
+    for (const t of list) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'pick';
+      b.setAttribute('role', 'listitem');
+      const ico = document.createElement('span');
+      ico.className = 'pick-ico';
+      const letter = () => { ico.textContent = (t.host || t.title || '•').trim().charAt(0).toUpperCase(); };
+      if (t.favicon) {
+        const img = document.createElement('img');
+        img.alt = '';
+        img.src = t.favicon;
+        img.onerror = () => { img.remove(); letter(); };
+        ico.append(img);
+      } else letter();
+      const text = document.createElement('span');
+      text.className = 'pick-text';
+      const title = document.createElement('span');
+      title.className = 'pick-title';
+      title.textContent = t.title;
+      text.append(title);
+      if (t.host || t.incognito) {
+        const host = document.createElement('span');
+        host.className = 'pick-host';
+        host.textContent = [t.incognito ? 'Инкогнито' : '', t.host].filter(Boolean).join(' · ');
+        text.append(host);
+      }
+      b.append(ico, text);
+      b.addEventListener('click', () => bridge.splitPick(t.id));
+      items.append(b);
+    }
+    box.hidden = false;
+  }).catch(() => {});
+}
+if (bridge && bridge.splitTabs) {
+  $('split-pick-close').addEventListener('click', () => bridge.splitCancel());
+  bridge.onSplitTabs(() => { clearTimeout(splitPickTimer); splitPickTimer = setTimeout(renderSplitPick, 150); });
+  renderSplitPick();
+}
+
 applyTheme();
 renderThemePicker();
 applyRain();

@@ -768,7 +768,10 @@ function openSplit(withId = null) {
   if (split) split = null;
   let other = withId != null ? tabs.find(t => t.id === withId && t.id !== cur.id) : null;
   const fresh = !other;
-  if (fresh) other = createTab(HOME, { activate: false, index: tabs.indexOf(cur) + 1, incognito: cur.incognito, title: cur.incognito ? 'Инкогнито' : undefined });
+  if (fresh) {
+    other = createTab(cur.incognito ? HOME + '#incognito' : HOME, { activate: false, index: tabs.indexOf(cur) + 1, incognito: cur.incognito, title: cur.incognito ? 'Инкогнито' : undefined });
+    other.splitPicker = true;   // на начальной странице показываем выбор вкладки
+  }
   split = { a: cur.id, b: other.id, ratio: splitRatio() };
   if (fresh) { activateTab(other.id); focusAddress(); }
   else activateTab(other.id, true);
@@ -793,6 +796,72 @@ function swapSplit() {
   split = { ...split, a: split.b, b: split.a, ratio: 1 - split.ratio };
   layout();
 }
+
+// Выбор вкладки для второй половины (как в Chrome): список на новой начальной странице
+function splitPickerTab(e) {
+  const tab = tabs.find(t => t.wc === e.sender);
+  if (!tab || !tab.splitPicker || !isStartUrl(tab.wc.getURL()) || !splitPartner(tab.id)) return null;
+  return tab;
+}
+
+function splitPickChoices(pickerTab) {
+  const keep = splitPartner(pickerTab.id);
+  return tabs
+    .filter(t => t !== pickerTab && t !== keep)
+    .map(t => {
+      const url = displayUrl(t);
+      let host = '';
+      try { host = url ? new URL(url).host.replace(/^www\./, '') : ''; } catch { /* не адрес */ }
+      return { id: t.id, title: t.title || 'Новая вкладка', host, favicon: t.favicon || null, incognito: !!t.incognito };
+    });
+}
+
+function pickForSplit(pickerTab, chosenId) {
+  const keep = splitPartner(pickerTab.id);
+  const chosen = tabs.find(t => t.id === chosenId && t !== pickerTab && t !== keep);
+  if (!keep || !chosen) return;
+  // Выбранная вкладка встаёт на место начальной страницы — и в окне, и в полосе вкладок
+  split = split.a === pickerTab.id ? { ...split, a: chosen.id } : { ...split, b: chosen.id };
+  tabs.splice(tabs.indexOf(chosen), 1);
+  tabs.splice(tabs.indexOf(pickerTab), 0, chosen);
+  activateTab(chosen.id, true);
+  closeTab(pickerTab.id);
+}
+
+function cancelSplitPicker(pickerTab) {
+  const keep = splitPartner(pickerTab.id);
+  split = null;
+  if (keep) activateTab(keep.id, true);
+  closeTab(pickerTab.id);
+}
+
+// Список вкладок изменился — обновляем выбор на начальной странице
+function notifySplitPickers() {
+  for (const t of tabs) {
+    if (!t.splitPicker || t.wc.isDestroyed()) continue;
+    const u = t.wc.getURL();
+    if (!u) continue;                                   // страница ещё не открылась
+    const live = isStartUrl(u) && !!splitPartner(t.id);
+    const key = live ? JSON.stringify(splitPickChoices(t)) : '';
+    if (key === t.splitPickKey) continue;
+    t.splitPickKey = key;
+    t.wc.send('start:split-tabs-changed');
+    if (!live) t.splitPicker = false;   // ушли со страницы или закрыли параллельный просмотр
+  }
+}
+
+ipcMain.handle('start:split-tabs', e => {
+  const tab = splitPickerTab(e);
+  return tab ? splitPickChoices(tab) : null;
+});
+ipcMain.on('start:split-pick', (e, id) => {
+  const tab = splitPickerTab(e);
+  if (tab && Number.isInteger(id)) pickForSplit(tab, id);
+});
+ipcMain.on('start:split-cancel', e => {
+  const tab = splitPickerTab(e);
+  if (tab) cancelSplitPicker(tab);
+});
 
 // Ссылка открывается во второй половине (или создаёт параллельный просмотр)
 function openLinkBeside(tab, url) {
@@ -855,6 +924,7 @@ function sendState() {
   const total = active.reduce((s, d) => s + (d.total || 0), 0);
   const received = active.reduce((s, d) => s + (d.received || 0), 0);
 
+  notifySplitPickers();
   chromeSend('state', {
     tabs: tabs.map(x => ({ id: x.id, title: x.title, favicon: x.favicon, loading: x.loading && !x.pendingUrl, incognito: !!x.incognito, split: !!splitPartner(x.id) })),
     split: splitShown(),
