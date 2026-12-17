@@ -7,6 +7,7 @@ import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -109,7 +110,7 @@ public class MainActivity extends Activity {
     private LinearLayout tabsList;
     private TextView tabsTitle;
     private TextView tabCount;
-    private ImageButton backBtn, forwardBtn, reloadBtn, readerBtn;
+    private ImageButton backBtn, forwardBtn, reloadBtn, readerBtn, splitBtn;
     private View findBar;
     private EditText findInput;
     private TextView findCount;
@@ -147,6 +148,7 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        if (splitShown()) showPages();   // повернули экран: страницы встают рядом или одна над другой
         if (!"system".equals(Store.theme(this))) return;
         boolean dark = (newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         if (dark != startedDark) recreate();
@@ -370,6 +372,7 @@ public class MainActivity extends Activity {
         forwardBtn = findViewById(R.id.forward);
         reloadBtn = findViewById(R.id.reload);
         readerBtn = findViewById(R.id.readerBtn);
+        splitBtn = findViewById(R.id.splitBtn);
         findBar = findViewById(R.id.findBar);
         findInput = findViewById(R.id.findInput);
         findCount = findViewById(R.id.findCount);
@@ -396,6 +399,7 @@ public class MainActivity extends Activity {
             else current.view.reload();
         });
         readerBtn.setOnClickListener(v -> toggleReader());
+        splitBtn.setOnClickListener(v -> toggleSplit());
         findViewById(R.id.home).setOnClickListener(v -> { if (current != null) load(current, START_URL); });
         findViewById(R.id.tabsButton).setOnClickListener(v -> showTabs());
         findViewById(R.id.menu).setOnClickListener(this::showMenu);
@@ -428,6 +432,12 @@ public class MainActivity extends Activity {
                 t.pendingUrl = u;
                 if (!START_URL.equals(u)) t.title = u;
                 tabs.add(t);
+            }
+            SharedPreferences sp = getSharedPreferences("split", MODE_PRIVATE);
+            int a = sp.getInt("a", -1), b = sp.getInt("b", -1);
+            if (a >= 0 && b >= 0 && a != b && a < tabs.size() && b < tabs.size()) {
+                splitA = tabs.get(a);
+                splitB = tabs.get(b);
             }
             selectTab(tabs.get(active));
             updateTabCount();
@@ -466,15 +476,19 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         List<String> urls = new ArrayList<>();
-        int active = 0;
+        int active = 0, savedA = -1, savedB = -1;
         for (Tab t : tabs) {
             if (t.incognito) continue;
             String u = t.pendingUrl != null ? t.pendingUrl : t.view.getUrl();
             if (u == null || u.isEmpty() || "about:blank".equals(u)) continue;
             if (t == current) active = urls.size();
+            if (t == splitA) savedA = urls.size();
+            if (t == splitB) savedB = urls.size();
             urls.add(isStart(u) ? "start" : u);
         }
         store.saveSession(urls, active);
+        getSharedPreferences("split", MODE_PRIVATE).edit()
+                .putInt("a", savedB >= 0 ? savedA : -1).putInt("b", savedA >= 0 ? savedB : -1).apply();
         store.save();
         CookieManager.getInstance().flush();
     }
@@ -507,14 +521,19 @@ public class MainActivity extends Activity {
         if (current != null && current != tab) {
             closeFind();
             current.lastActive = System.currentTimeMillis();
-            if (store.performance()) current.view.onPause();   // фоновая вкладка не тратит процессор
+            // фоновая вкладка не тратит процессор (страница рядом в параллельном просмотре остаётся видна)
+            if (store.performance() && splitPartner(tab) != current) current.view.onPause();
         }
         tab.view.onResume();
         tab.lastActive = System.currentTimeMillis();
         current = tab;
-        webContainer.removeAllViews();
-        webContainer.addView(tab.view, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        Tab partner = splitPartner(tab);
+        if (partner != null) {
+            partner.view.onResume();
+            partner.lastActive = System.currentTimeMillis();
+            if (partner.pendingUrl != null) load(partner, partner.pendingUrl);
+        }
+        showPages();
         if (tab.pendingUrl != null) load(tab, tab.pendingUrl);
         updateUi();
     }
@@ -522,9 +541,11 @@ public class MainActivity extends Activity {
     private void closeTab(Tab tab) {
         int index = tabs.indexOf(tab);
         if (index < 0) return;
+        Tab partner = splitPartner(tab);
+        if (partner != null) { splitA = null; splitB = null; }   // вторая страница остаётся обычной вкладкой
         tabs.remove(index);
         tab.closed = true;
-        webContainer.removeView(tab.view);
+        detach(tab.view);
         tab.view.stopLoading();
         tab.view.destroy();
         if (tab.incognito) {
@@ -537,7 +558,10 @@ public class MainActivity extends Activity {
             newTab(START_URL, true);
         } else if (tab == current) {
             current = null;
-            selectTab(tabs.get(Math.min(index, tabs.size() - 1)));
+            selectTab(partner != null ? partner : tabs.get(Math.min(index, tabs.size() - 1)));
+        } else if (partner != null) {
+            showPages();
+            updateUi();
         }
         updateTabCount();
         if (tabsOverlay.getVisibility() == View.VISIBLE) renderTabs();
@@ -610,6 +634,7 @@ public class MainActivity extends Activity {
             TextView sub = new TextView(this);
             String u = t.pendingUrl != null ? t.pendingUrl : t.view.getUrl();
             String where = isStart(u) || u == null ? "Начальная страница" : Uri.parse(u).getHost();
+            if (splitPartner(t) != null) where = "Рядом · " + where;
             sub.setText(t.incognito ? "Инкогнито · " + where : where);
             if (t.incognito) title.setTextColor(getColor(R.color.incog));
             sub.setSingleLine(true);
@@ -629,13 +654,20 @@ public class MainActivity extends Activity {
             row.addView(close, new LinearLayout.LayoutParams(dp(44), dp(44)));
 
             row.setOnClickListener(v -> { selectTab(t); hideTabs(); });
+            // Долгое нажатие — открыть эту вкладку рядом с текущей
+            row.setOnLongClickListener(v -> {
+                if (t == current || current == null) return false;
+                hideTabs();
+                openSplit(t);
+                return true;
+            });
             tabsList.addView(row, rowLp);
         }
     }
 
     // ───────────────────────────── WebView ─────────────────────────────
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint({"SetJavaScriptEnabled", "ClickableViewAccessibility"})
     private WebView createWebView(Tab tab) {
         WebView wv = new WebView(this);
         if (tab.incognito && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
@@ -662,6 +694,12 @@ public class MainActivity extends Activity {
         wv.setWebViewClient(new PageClient(tab));
         wv.setWebChromeClient(new ChromeClient(tab));
         wv.setDownloadListener((url, ua, disposition, mime, length) -> download(url, ua, disposition, mime, tab));
+        // Касание второй страницы параллельного просмотра делает её текущей
+        wv.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == android.view.MotionEvent.ACTION_DOWN && tab != current
+                    && splitShown() && splitPartner(tab) == current) focusPane(tab);
+            return false;
+        });
         wv.setFindListener((active, count, done) -> {
             if (tab == current && done) findCount.setText(count == 0 ? "0" : (active + 1) + " из " + count);
         });
@@ -1032,6 +1070,7 @@ public class MainActivity extends Activity {
         forwardBtn.setEnabled(forward);
         forwardBtn.setAlpha(forward ? 1f : 0.35f);
         updateReaderButton();
+        updateSplitButton();
         updateProgress();
         updateTabCount();
     }
@@ -1050,7 +1089,8 @@ public class MainActivity extends Activity {
     private static final int M_NEW_TAB = 1, M_BOOKMARK = 2, M_BOOKMARKS = 3, M_HISTORY = 4, M_FIND = 5,
             M_SHARE = 6, M_DESKTOP = 7, M_DOWNLOADS = 8, M_CLEAR = 9, M_ABOUT = 10,
             M_UPDATE = 13, M_PERF = 14,
-            M_INCOG = 15, M_ADBLOCK = 16, M_AD_SITE = 17, M_COOKIE = 18, M_STYLE = 19, M_READER = 20;
+            M_INCOG = 15, M_ADBLOCK = 16, M_AD_SITE = 17, M_COOKIE = 18, M_STYLE = 19, M_READER = 20,
+            M_SPLIT = 21, M_SPLIT_SWAP = 22;
 
     private void showMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
@@ -1067,6 +1107,8 @@ public class MainActivity extends Activity {
         m.add(0, M_FIND, 5, "Найти на странице").setEnabled(web);
         m.add(0, M_READER, 5, "Режим чтения").setCheckable(true)
                 .setChecked(current != null && current.reader).setEnabled(web);
+        m.add(0, M_SPLIT, 5, "Параллельный просмотр").setCheckable(true).setChecked(splitShown());
+        if (splitShown()) m.add(0, M_SPLIT_SWAP, 5, "Поменять страницы местами");
         m.add(0, M_SHARE, 6, "Поделиться ссылкой").setEnabled(web);
         m.add(0, M_DESKTOP, 7, "Версия для ПК").setCheckable(true).setChecked(store.desktopMode());
         m.add(0, M_PERF, 7, "Производительный режим").setCheckable(true).setChecked(store.performance());
@@ -1090,6 +1132,8 @@ public class MainActivity extends Activity {
                 case M_DOWNLOADS: openDownloads(); break;
                 case M_FIND: openFind(); break;
                 case M_READER: toggleReader(); break;
+                case M_SPLIT: toggleSplit(); break;
+                case M_SPLIT_SWAP: swapSplit(); break;
                 case M_SHARE: share(url); break;
                 case M_DESKTOP: toggleDesktopMode(); break;
                 case M_PERF: togglePerformance(); break;
@@ -1280,6 +1324,7 @@ public class MainActivity extends Activity {
         long now = System.currentTimeMillis();
         for (Tab t : tabs) {
             if (t == current || t.pendingUrl != null || t.progress < 100) continue;
+            if (splitShown() && splitPartner(t) == current) continue;   // видна рядом с текущей
             if (now - t.lastActive < UNLOAD_AFTER_MS) continue;
             String url = t.view.getUrl();
             if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) continue;
@@ -1484,6 +1529,190 @@ public class MainActivity extends Activity {
         findCount.setText("");
         if (current != null) current.view.clearMatches();
         hideKeyboard();
+    }
+
+    // ───────────────────────────── Параллельный просмотр ─────────────────────────────
+    // Две вкладки на одном экране. На телефоне в портрете — одна над другой, на планшете
+    // и в альбомной ориентации — рядом. Текущая (для адресной строки и кнопок) — та,
+    // которой коснулись последней; она обведена цветом акцента. Разделитель можно тянуть.
+
+    private Tab splitA, splitB;          // верхняя/левая и нижняя/правая страницы
+    private LinearLayout splitBox;
+    private FrameLayout paneA, paneB;
+
+    private Tab splitPartner(Tab t) {
+        if (t == null || splitA == null || splitB == null) return null;
+        Tab other = t == splitA ? splitB : t == splitB ? splitA : null;
+        return other != null && tabs.contains(other) ? other : null;
+    }
+
+    private boolean splitShown() {
+        return splitPartner(current) != null && customView == null;
+    }
+
+    /** Широкий экран (планшет или альбомная ориентация) — страницы рядом, иначе одна над другой. */
+    private boolean splitSideBySide() {
+        Configuration c = getResources().getConfiguration();
+        return c.orientation == Configuration.ORIENTATION_LANDSCAPE || c.screenWidthDp >= 600;
+    }
+
+    private float splitRatio() {
+        float r = getSharedPreferences("split", MODE_PRIVATE).getFloat("ratio", 0.5f);
+        return Math.max(0.2f, Math.min(0.8f, r));
+    }
+
+    private static void detach(View v) {
+        if (v.getParent() instanceof ViewGroup) ((ViewGroup) v.getParent()).removeView(v);
+    }
+
+    /** Показывает текущую вкладку — одну или вместе со второй страницей параллельного просмотра. */
+    private void showPages() {
+        if (current == null) return;
+        if (splitBox != null) { paneA.removeAllViews(); paneB.removeAllViews(); }
+        webContainer.removeAllViews();
+        splitBox = null;
+        paneA = paneB = null;
+        if (!splitShown()) {
+            detach(current.view);
+            webContainer.addView(current.view, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            return;
+        }
+        boolean side = splitSideBySide();
+        float ratio = splitRatio();
+        splitBox = new LinearLayout(this);
+        splitBox.setOrientation(side ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        paneA = new FrameLayout(this);
+        paneB = new FrameLayout(this);
+        for (Tab t : new Tab[]{splitA, splitB}) {
+            detach(t.view);
+            (t == splitA ? paneA : paneB).addView(t.view, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        splitBox.addView(paneA, paneParams(side, ratio));
+        splitBox.addView(splitHandle(side), side
+                ? new LinearLayout.LayoutParams(dp(14), ViewGroup.LayoutParams.MATCH_PARENT)
+                : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(14)));
+        splitBox.addView(paneB, paneParams(side, 1f - ratio));
+        webContainer.addView(splitBox, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        markActivePane();
+    }
+
+    private static LinearLayout.LayoutParams paneParams(boolean side, float weight) {
+        return side ? new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight)
+                    : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, weight);
+    }
+
+    /** Текущая страница обведена тонкой рамкой цвета акцента. */
+    private void markActivePane() {
+        if (splitBox == null) return;
+        for (FrameLayout pane : new FrameLayout[]{paneA, paneB}) {
+            boolean active = (pane == paneA ? splitA : splitB) == current;
+            GradientDrawable frame = new GradientDrawable();
+            frame.setColor(0);
+            frame.setStroke(dp(2), active ? themeColor(R.attr.gbAccent) : 0);
+            pane.setForeground(frame);
+        }
+    }
+
+    /** Полоса между страницами: её можно тянуть, двойное касание делает страницы равными. */
+    @SuppressLint("ClickableViewAccessibility")
+    private View splitHandle(boolean side) {
+        FrameLayout handle = new FrameLayout(this);
+        handle.setBackgroundColor(themeColor(R.attr.gbBar));
+        handle.setContentDescription("Разделитель страниц");
+        View grip = new View(this);
+        GradientDrawable pill = new GradientDrawable();
+        pill.setCornerRadius(dp(3));
+        pill.setColor(withAlpha(themeColor(R.attr.gbMuted), 0x99));
+        grip.setBackground(pill);
+        handle.addView(grip, new FrameLayout.LayoutParams(side ? dp(4) : dp(44), side ? dp(44) : dp(4), Gravity.CENTER));
+        final long[] lastUp = {0};
+        handle.setOnTouchListener((v, e) -> {
+            if (splitBox == null) return false;
+            int[] at = new int[2];
+            splitBox.getLocationOnScreen(at);
+            float pos = side ? e.getRawX() - at[0] : e.getRawY() - at[1];
+            float size = side ? splitBox.getWidth() : splitBox.getHeight();
+            switch (e.getActionMasked()) {
+                case android.view.MotionEvent.ACTION_DOWN:
+                    pill.setColor(themeColor(R.attr.gbAccent));
+                    v.getParent().requestDisallowInterceptTouchEvent(true);
+                    return true;
+                case android.view.MotionEvent.ACTION_MOVE:
+                    if (size > 0) setSplitWeights(side, Math.max(0.2f, Math.min(0.8f, pos / size)));
+                    return true;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    pill.setColor(withAlpha(themeColor(R.attr.gbMuted), 0x99));
+                    long now = System.currentTimeMillis();
+                    float r = now - lastUp[0] < 300 ? 0.5f
+                            : ((LinearLayout.LayoutParams) paneA.getLayoutParams()).weight;
+                    lastUp[0] = now;
+                    setSplitWeights(side, r);
+                    getSharedPreferences("split", MODE_PRIVATE).edit().putFloat("ratio", r).apply();
+                    return true;
+            }
+            return false;
+        });
+        return handle;
+    }
+
+    private void setSplitWeights(boolean side, float ratio) {
+        if (paneA == null) return;
+        paneA.setLayoutParams(paneParams(side, ratio));
+        paneB.setLayoutParams(paneParams(side, 1f - ratio));
+    }
+
+    /** Коснулись второй страницы: она становится текущей, раскладка не меняется. */
+    private void focusPane(Tab tab) {
+        closeFind();
+        if (current != null) current.lastActive = System.currentTimeMillis();
+        current = tab;
+        tab.lastActive = System.currentTimeMillis();
+        address.clearFocus();
+        markActivePane();
+        updateUi();
+    }
+
+    /** Открыть рядом с текущей: уже открытую вкладку или новую начальную страницу. */
+    private void openSplit(Tab other) {
+        if (current == null) return;
+        Tab cur = current;
+        if (other == null || other == cur) other = newTab(START_URL, false, cur.incognito);
+        splitA = cur;
+        splitB = other;
+        selectTab(other);
+    }
+
+    private void closeSplit() {
+        splitA = null;
+        splitB = null;
+        showPages();
+        updateUi();
+    }
+
+    private void toggleSplit() {
+        hideTabs();
+        if (splitShown()) closeSplit();
+        else openSplit(null);
+    }
+
+    private void swapSplit() {
+        if (!splitShown()) return;
+        Tab a = splitA;
+        splitA = splitB;
+        splitB = a;
+        getSharedPreferences("split", MODE_PRIVATE).edit().putFloat("ratio", 1f - splitRatio()).apply();
+        showPages();
+    }
+
+    private void updateSplitButton() {
+        if (splitBtn == null) return;
+        boolean on = splitShown();
+        splitBtn.setImageTintList(ColorStateList.valueOf(themeColor(on ? R.attr.gbAccent : R.attr.gbIcon)));
+        splitBtn.setContentDescription(on ? "Закрыть параллельный просмотр" : "Параллельный просмотр");
     }
 
     // ───────────────────────────── Кнопка «Назад» ─────────────────────────────
