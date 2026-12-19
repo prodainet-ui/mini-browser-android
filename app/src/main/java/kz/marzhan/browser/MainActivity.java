@@ -5,12 +5,16 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
+import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
@@ -19,6 +23,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.Message;
+import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -26,6 +31,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.Menu;
+import android.view.PixelCopy;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -66,9 +72,13 @@ import androidx.webkit.ProfileStore;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
+import java.io.OutputStream;
 import java.net.URISyntaxException;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -1090,7 +1100,7 @@ public class MainActivity extends Activity {
             M_SHARE = 6, M_DESKTOP = 7, M_DOWNLOADS = 8, M_CLEAR = 9, M_ABOUT = 10,
             M_UPDATE = 13, M_PERF = 14,
             M_INCOG = 15, M_ADBLOCK = 16, M_AD_SITE = 17, M_COOKIE = 18, M_STYLE = 19, M_READER = 20,
-            M_SPLIT = 21, M_SPLIT_SWAP = 22;
+            M_SPLIT = 21, M_SPLIT_SWAP = 22, M_SHOT = 23;
 
     private void showMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
@@ -1109,6 +1119,7 @@ public class MainActivity extends Activity {
                 .setChecked(current != null && current.reader).setEnabled(web);
         m.add(0, M_SPLIT, 5, "Параллельный просмотр").setCheckable(true).setChecked(splitShown());
         if (splitShown()) m.add(0, M_SPLIT_SWAP, 5, "Поменять страницы местами");
+        m.add(0, M_SHOT, 5, "Снимок страницы").setEnabled(current != null && current.pendingUrl == null);
         m.add(0, M_SHARE, 6, "Поделиться ссылкой").setEnabled(web);
         m.add(0, M_DESKTOP, 7, "Версия для ПК").setCheckable(true).setChecked(store.desktopMode());
         m.add(0, M_PERF, 7, "Производительный режим").setCheckable(true).setChecked(store.performance());
@@ -1134,6 +1145,7 @@ public class MainActivity extends Activity {
                 case M_READER: toggleReader(); break;
                 case M_SPLIT: toggleSplit(); break;
                 case M_SPLIT_SWAP: swapSplit(); break;
+                case M_SHOT: takeScreenshot(); break;
                 case M_SHARE: share(url); break;
                 case M_DESKTOP: toggleDesktopMode(); break;
                 case M_PERF: togglePerformance(); break;
@@ -1245,6 +1257,99 @@ public class MainActivity extends Activity {
         send.putExtra(Intent.EXTRA_TEXT, url);
         if (current != null) send.putExtra(Intent.EXTRA_SUBJECT, current.title);
         startActivity(Intent.createChooser(send, "Поделиться ссылкой"));
+    }
+
+    // ───── Снимок страницы: видимая часть открытой страницы → «Изображения/Glassbrowser» ─────
+
+    private boolean shotBusy;
+
+    private void takeScreenshot() {
+        Tab t = current;
+        if (t == null || t.pendingUrl != null || shotBusy) return;
+        WebView v = t.view;
+        int w = v.getWidth(), h = v.getHeight();
+        if (w <= 0 || h <= 0) { toast("Не удалось сделать снимок страницы"); return; }
+        shotBusy = true;
+        String title = t.title;
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        int[] loc = new int[2];
+        v.getLocationInWindow(loc);
+        Rect area = new Rect(loc[0], loc[1], loc[0] + w, loc[1] + h);
+        // PixelCopy берёт ровно то, что на экране; если не вышло — рисуем страницу сами
+        PixelCopy.request(getWindow(), area, bmp, result -> {
+            if (result != PixelCopy.SUCCESS) {
+                try {
+                    v.draw(new Canvas(bmp));
+                } catch (RuntimeException e) {
+                    shotBusy = false;
+                    toast("Не удалось сделать снимок страницы");
+                    return;
+                }
+            }
+            saveScreenshot(bmp, title);
+        }, idleHandler);
+    }
+
+    private void saveScreenshot(Bitmap bmp, String title) {
+        String stamp = new SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.US).format(new Date());
+        String clean = title == null ? "" : title.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", " ").replaceAll("\\s+", " ").trim();
+        if (clean.length() > 60) clean = clean.substring(0, 59).trim() + "…";
+        String name = "Снимок " + stamp + (clean.isEmpty() ? "" : " — " + clean) + ".png";
+        ContentResolver resolver = getContentResolver();
+        new Thread(() -> {
+            Uri uri = null;
+            try {
+                ContentValues cv = new ContentValues();
+                cv.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+                cv.put(MediaStore.Images.Media.MIME_TYPE, "image/png");
+                cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Glassbrowser");
+                cv.put(MediaStore.Images.Media.IS_PENDING, 1);
+                uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                if (uri == null) throw new IllegalStateException("no uri");
+                try (OutputStream out = resolver.openOutputStream(uri)) {
+                    if (out == null || !bmp.compress(Bitmap.CompressFormat.PNG, 100, out))
+                        throw new IllegalStateException("write failed");
+                }
+                cv.clear();
+                cv.put(MediaStore.Images.Media.IS_PENDING, 0);
+                resolver.update(uri, cv, null, null);
+                Uri saved = uri;
+                runOnUiThread(() -> { shotBusy = false; showScreenshot(bmp, saved); });
+            } catch (Exception e) {
+                if (uri != null) {
+                    try { resolver.delete(uri, null, null); } catch (Exception ignored) { }
+                }
+                runOnUiThread(() -> { shotBusy = false; toast("Не удалось сохранить снимок страницы"); });
+            }
+        }).start();
+    }
+
+    private void showScreenshot(Bitmap bmp, Uri uri) {
+        if (isFinishing() || isDestroyed()) return;
+        ImageView preview = new ImageView(this);
+        preview.setImageBitmap(bmp);
+        preview.setAdjustViewBounds(true);
+        preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        preview.setMaxHeight(Math.round(getResources().getDisplayMetrics().heightPixels * 0.45f));
+        int pad = dp(20);
+        preview.setPadding(pad, dp(8), pad, 0);
+        new AlertDialog.Builder(this)
+                .setTitle("Снимок сохранён")
+                .setMessage("Он в галерее, в папке «Изображения/Glassbrowser».")
+                .setView(preview)
+                .setPositiveButton("Готово", null)
+                .setNeutralButton("Поделиться", (d, which) -> {
+                    Intent send = new Intent(Intent.ACTION_SEND);
+                    send.setType("image/png");
+                    send.putExtra(Intent.EXTRA_STREAM, uri);
+                    send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    try {
+                        startActivity(Intent.createChooser(send, "Поделиться снимком"));
+                    } catch (ActivityNotFoundException e) {
+                        toast("Нет приложения, чтобы поделиться снимком");
+                    }
+                })
+                .show();
     }
 
     // ───── Производительный режим: без дождя, размытия и анимаций, фоновые вкладки на паузе ─────

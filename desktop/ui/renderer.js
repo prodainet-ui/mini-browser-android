@@ -13,6 +13,8 @@ const ICONS = {
   home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-5.5h4V20h4.5V9.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   reader: '<path d="M3.5 5.5c2.8-1.1 5.8-1 8.5 1 2.7-2 5.7-2.1 8.5-1V19c-2.8-1.1-5.8-1-8.5 1-2.7-2-5.7-2.1-8.5-1z"/><path d="M12 6.5V20"/>',
+  camera: '<path d="M4 8.5A2 2 0 0 1 6 6.5h2.2l1.5-2h4.6l1.5 2H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.6" r="3.4"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   split: '<rect x="3" y="4.5" width="7.6" height="15" rx="2.2"/><rect x="13.4" y="4.5" width="7.6" height="15" rx="2.2"/>',
   star: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z"/>',
   download: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>',
@@ -75,6 +77,22 @@ api.on('download-started', () => {
   b.classList.remove('pulse');
   void b.offsetWidth;
   b.classList.add('pulse');
+});
+
+// Снимок сохранён: кнопка на пару секунд становится галочкой цвета темы
+let shotTimer = null;
+api.on('shot-done', info => {
+  const b = $('shot');
+  setIcon(b, 'check');
+  b.classList.add('done');
+  b.title = 'Снимок сохранён в «Загрузки»' + (info?.copied ? ' и скопирован в буфер обмена' : '')
+    + (info?.cut ? '. Страница очень длинная, сохранено её начало' : '');
+  clearTimeout(shotTimer);
+  shotTimer = setTimeout(() => {
+    setIcon(b, 'camera');
+    b.classList.remove('done');
+    b.title = 'Снимок страницы (F8 — видимая часть, Shift+F8 — вся страница)';
+  }, 2500);
 });
 
 function openPopup(anchor, which) {
@@ -220,6 +238,7 @@ $('star').addEventListener('click', () => api.send('toggleBookmark'));
 $('reader').addEventListener('click', () => api.send('toggleReader'));
 $('zoom').addEventListener('click', () => api.send('resetZoom'));
 $('split').addEventListener('click', () => api.send('toggleSplit'));
+$('shot').addEventListener('click', e => { const r = e.currentTarget.getBoundingClientRect(); api.send('screenshotMenu', Math.round(r.left), Math.round(r.bottom + 2)); });
 $('shield').addEventListener('click', e => { const r = e.currentTarget.getBoundingClientRect(); api.send('shieldMenu', Math.round(r.left), Math.round(r.bottom + 2)); });
 $('menu').addEventListener('click', e => openPopup(e.currentTarget, 'menu'));
 $('downloads').addEventListener('click', e => openPopup(e.currentTarget, 'downloads'));

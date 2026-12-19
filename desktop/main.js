@@ -2,7 +2,7 @@
 
 const {
   app, BaseWindow, WebContentsView, ipcMain, Menu, shell, clipboard,
-  session, nativeTheme, screen, dialog, net, Notification,
+  session, nativeTheme, screen, dialog, net, Notification, nativeImage,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
@@ -1130,6 +1130,7 @@ function mainMenuTemplate() {
       label: 'Режим чтения', type: 'checkbox', accelerator: 'F9', checked: !!activeTab()?.reader,
       enabled: !!activeTab() && isWebPage(displayUrl(activeTab())), click: () => toggleReader(),
     },
+    { label: 'Снимок страницы', submenu: screenshotMenuItems() },
     { label: 'Печать…', accelerator: 'Ctrl+P', click: () => activeTab()?.wc.print() },
     { label: 'Во весь экран', accelerator: 'F11', click: () => setFullscreen(!fullscreen) },
     { label: 'Стиль…', click: openStylePage },
@@ -1245,6 +1246,91 @@ function toggleReader(tab = activeTab()) {
   if (!tab) return;
   if (tab.reader) closeReader(tab);
   else openReader(tab);
+}
+
+// ───────────────────────────── Снимок страницы ─────────────────────────────
+// Видимая часть или вся страница целиком сохраняется в PNG в папку «Загрузки»,
+// попадает в список загрузок и копируется в буфер обмена.
+
+const SHOT_MAX_PIXELS = 16000;   // больше этого по высоте Chromium снимок не делает
+let shotBusy = false;
+
+const canShoot = tab => !!tab && !tab.pendingUrl && !tab.wc.isDestroyed();
+
+function shotFileName(tab) {
+  const d = new Date();
+  const p = n => String(n).padStart(2, '0');
+  const stamp = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
+  const title = shorten(String(tab.title || '').replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim(), 60);
+  return `Снимок ${stamp}${title ? ' — ' + title : ''}.png`;
+}
+
+// Вся страница: через протокол DevTools снимаем документ во всю высоту прокрутки
+async function captureFullPage(wc) {
+  const dbg = wc.debugger;
+  const attachedHere = !dbg.isAttached();
+  if (attachedHere) dbg.attach('1.3');
+  try {
+    const m = await dbg.sendCommand('Page.getLayoutMetrics');
+    const size = m.cssContentSize || m.contentSize;
+    const view = m.cssLayoutViewport || m.layoutViewport;
+    const dpr = await wc.executeJavaScript('window.devicePixelRatio || 1', true).catch(() => 1);
+    const width = Math.max(1, Math.ceil(Math.max(size.width, view.clientWidth)));
+    const full = Math.max(1, Math.ceil(Math.max(size.height, view.clientHeight)));
+    const height = Math.min(full, Math.floor(SHOT_MAX_PIXELS / dpr));
+    const { data } = await dbg.sendCommand('Page.captureScreenshot', {
+      format: 'png', captureBeyondViewport: true, fromSurface: true,
+      clip: { x: 0, y: 0, width, height, scale: 1 },
+    });
+    return { image: nativeImage.createFromBuffer(Buffer.from(data, 'base64')), cut: height < full };
+  } finally {
+    if (attachedHere) { try { dbg.detach(); } catch { /* уже отключён */ } }
+  }
+}
+
+async function takeScreenshot(fullPage = false, tab = activeTab()) {
+  if (!canShoot(tab) || shotBusy) return;
+  shotBusy = true;
+  try {
+    let image = null;
+    let cut = false;
+    if (fullPage) {
+      try { ({ image, cut } = await captureFullPage(tab.wc)); } catch { image = null; }
+    }
+    if (!image || image.isEmpty()) image = await tab.wc.capturePage();   // видимая часть или запасной вариант
+    if (!image || image.isEmpty()) throw new Error('пустой снимок');
+
+    const file = uniquePath(app.getPath('downloads'), shotFileName(tab));
+    await fs.promises.writeFile(file, image.toPNG());
+    let copied = false;   // буфер обмена — приятное дополнение, сбой в нём не мешает снимку
+    try {
+      if (typeof clipboard.writeImage === 'function') clipboard.writeImage(image);
+      else clipboard.write({ image });
+      copied = true;
+    } catch { /* буфер обмена недоступен */ }
+
+    const size = fs.statSync(file).size;
+    downloads.unshift({ name: path.basename(file), path: file, state: 'completed', received: size, total: size, item: null });
+    if (downloads.length > 30) downloads.pop();
+    chromeSend('download-started');
+    chromeSend('shot-done', { cut, copied });
+    sendState();
+  } catch (err) {
+    dialog.showMessageBox(win, {
+      type: 'warning', title: APP_NAME, message: 'Не удалось сделать снимок страницы.',
+      detail: String(err?.message || err).slice(0, 300),
+    });
+  } finally {
+    shotBusy = false;
+  }
+}
+
+function screenshotMenuItems() {
+  const ok = canShoot(activeTab());
+  return [
+    { label: 'Видимая часть', accelerator: 'F8', enabled: ok, click: () => takeScreenshot(false) },
+    { label: 'Вся страница', accelerator: 'Shift+F8', enabled: ok, click: () => takeScreenshot(true) },
+  ];
 }
 
 // Тема или цветовая тема поменялись — открытые статьи перекрашиваются сразу
@@ -1492,6 +1578,7 @@ function showContextMenu(tab, p) {
       { label: 'Обновить', click: () => wc.reload() },
       { type: 'separator' },
       { label: 'Печать…', click: () => wc.print() },
+      { label: 'Снимок страницы', enabled: wc === activeTab()?.wc, submenu: screenshotMenuItems() },
     );
     sep();
   }
@@ -1551,6 +1638,7 @@ function handleShortcut(input) {
   switch (code) {
     case 'F5': t?.wc.reload(); return true;
     case 'F6': focusAddress(); return true;
+    case 'F8': takeScreenshot(shift, t); return true;
     case 'F9': toggleReader(t); return true;
     case 'F11': setFullscreen(!fullscreen); return true;
     case 'F12': t?.wc.toggleDevTools(); return true;
@@ -1582,6 +1670,7 @@ const commands = {
   toggleBookmark,
   toggleReader: () => toggleReader(),
   toggleSplit,
+  screenshotMenu: (x, y) => popup(screenshotMenuItems(), x, y),
 
   openBookmark: (i, inNewTab) => {
     const b = bookmarks[i];
