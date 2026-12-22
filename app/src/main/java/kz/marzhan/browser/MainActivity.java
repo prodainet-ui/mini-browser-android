@@ -1469,7 +1469,7 @@ public class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this)
                 .setTitle("Glassbrowser " + version)
-                .setMessage("Мобильная версия Glassbrowser.\nДвижок: Android System WebView (Chromium).")
+                .setMessage("Made by Arlan and claude.ai\n\nМобильная версия Glassbrowser.\nДвижок: Android System WebView (Chromium).")
                 .setPositiveButton("OK", null).show();
     }
 

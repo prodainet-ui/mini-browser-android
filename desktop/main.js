@@ -1519,7 +1519,7 @@ function installUpdate() {
 function showAbout() {
   dialog.showMessageBox(win, {
     type: 'info', title: APP_NAME, message: `${APP_NAME} ${app.getVersion()}`,
-    detail: `Движок: Chromium ${process.versions.chrome}\nДанные хранятся в:\n${app.getPath('userData')}`,
+    detail: `Made by Arlan and claude.ai\n\nДвижок: Chromium ${process.versions.chrome}\nДанные хранятся в:\n${app.getPath('userData')}`,
   });
 }
 
