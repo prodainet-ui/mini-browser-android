@@ -260,6 +260,16 @@ final class Store {
         prefs.edit().putInt("readerSize", size).putString("readerFont", font).putString("readerBg", bg).apply();
     }
 
+    // ───── Чтение вслух: скорость ─────
+
+    float speakRate() {
+        return prefs.getFloat("speakRate", 1f);
+    }
+
+    void setSpeakRate(float rate) {
+        prefs.edit().putFloat("speakRate", rate).apply();
+    }
+
     boolean desktopMode() {
         return prefs.getBoolean("desktopMode", false);
     }

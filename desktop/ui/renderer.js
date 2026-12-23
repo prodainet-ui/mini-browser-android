@@ -13,6 +13,7 @@ const ICONS = {
   home: '<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.5V20h4.5v-5.5h4V20h4.5V9.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   reader: '<path d="M3.5 5.5c2.8-1.1 5.8-1 8.5 1 2.7-2 5.7-2.1 8.5-1V19c-2.8-1.1-5.8-1-8.5 1-2.7-2-5.7-2.1-8.5-1z"/><path d="M12 6.5V20"/>',
+  speak: '<path d="M4 9.5h3.5L12 5.8v12.4l-4.5-3.7H4z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6"/><path d="M18.2 6.6a7.6 7.6 0 0 1 0 10.8"/>',
   camera: '<path d="M4 8.5A2 2 0 0 1 6 6.5h2.2l1.5-2h4.6l1.5 2H18a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.6" r="3.4"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   split: '<rect x="3" y="4.5" width="7.6" height="15" rx="2.2"/><rect x="13.4" y="4.5" width="7.6" height="15" rx="2.2"/>',
@@ -126,6 +127,11 @@ function render() {
   reader.classList.toggle('on', !!state.reader);
   reader.title = state.reader ? 'Выйти из режима чтения (F9 или Esc)' : 'Режим чтения (F9)';
 
+  const speak = $('speak');
+  speak.hidden = !state.speakable;
+  speak.classList.toggle('on', !!state.speaking);
+  speak.title = state.speaking ? 'Остановить чтение вслух (Ctrl+Shift+U)' : 'Читать вслух (Ctrl+Shift+U)';
+
   const split = $('split');
   split.classList.toggle('on', !!state.split);
   split.title = state.split ? 'Закрыть параллельный просмотр (Ctrl+Shift+S)' : 'Параллельный просмотр: две страницы рядом (Ctrl+Shift+S)';
@@ -236,6 +242,7 @@ $('reload').addEventListener('click', () => api.send(state?.loading ? 'stop' : '
 $('home').addEventListener('click', () => api.send('home'));
 $('star').addEventListener('click', () => api.send('toggleBookmark'));
 $('reader').addEventListener('click', () => api.send('toggleReader'));
+$('speak').addEventListener('click', () => api.send('toggleSpeak'));
 $('zoom').addEventListener('click', () => api.send('resetZoom'));
 $('split').addEventListener('click', () => api.send('toggleSplit'));
 $('shot').addEventListener('click', e => { const r = e.currentTarget.getBoundingClientRect(); api.send('screenshotMenu', Math.round(r.left), Math.round(r.bottom + 2)); });

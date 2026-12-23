@@ -365,10 +365,17 @@ function wireTab(tab) {
     wc.executeJavaScriptInIsolatedWorld(1001, [{ code: COOKIE_SCRIPT }]).catch(() => {});
   });
   wc.on('did-stop-loading', () => { tab.loading = false; sendState(); checkReaderable(tab); });
+  // Уходим на другую страницу — чтение вслух прежней страницы останавливается
+  wc.on('did-start-navigation', (details, ...rest) => {
+    const inPage = typeof details === 'object' && details ? details.isSameDocument : rest[1];
+    const mainFrame = typeof details === 'object' && details ? details.isMainFrame : rest[2];
+    if (mainFrame && !inPage && tab.speaking) stopSpeak(tab);
+  });
   wc.on('did-navigate', (_e, url) => {
     if (tab.pendingUrl) return;
     tab.reader = false;        // новая страница открывается в обычном виде
     tab.readerable = false;
+    tab.speaking = false;
     tab.lastPageUrl = url;
     if (!url.startsWith('data:')) {
       tab.errorUrl = null;
@@ -384,6 +391,7 @@ function wireTab(tab) {
     const page = u => String(u || '').split('#')[0];
     if (page(url) !== page(tab.lastPageUrl)) {
       if (tab.reader) closeReader(tab);
+      if (tab.speaking) stopSpeak(tab);
       tab.readerable = false;
       setTimeout(() => checkReaderable(tab), 1200);
     }
@@ -392,7 +400,9 @@ function wireTab(tab) {
   });
   wc.on('console-message', (e, _level, message) => {
     const text = typeof e?.message === 'string' ? e.message : message;
-    if (typeof text === 'string' && text.startsWith(READER_MSG)) onReaderMessage(tab, text);
+    if (typeof text !== 'string') return;
+    if (text.startsWith(READER_MSG)) onReaderMessage(tab, text);
+    else if (text.startsWith(SPEAK_MSG)) onSpeakMessage(tab, text);
   });
   wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
     if (!isMainFrame || code === -3) return; // -3 — загрузка прервана (это не ошибка)
@@ -932,6 +942,8 @@ function sendState() {
     shield: shieldState(t),
     reader: !!t?.reader,
     readerable: !!t && !t.pendingUrl && (!!t.readerable || !!t.reader),
+    speakable: !!t && !t.pendingUrl && isWebPage(displayUrl(t)),
+    speaking: !!t?.speaking,
     activeId,
     url,
     secure: url.startsWith('https://'),
@@ -1130,6 +1142,10 @@ function mainMenuTemplate() {
       label: 'Режим чтения', type: 'checkbox', accelerator: 'F9', checked: !!activeTab()?.reader,
       enabled: !!activeTab() && isWebPage(displayUrl(activeTab())), click: () => toggleReader(),
     },
+    {
+      label: 'Читать вслух', type: 'checkbox', accelerator: 'Ctrl+Shift+U', checked: !!activeTab()?.speaking,
+      enabled: !!activeTab() && isWebPage(displayUrl(activeTab())), click: () => toggleSpeak(),
+    },
     { label: 'Снимок страницы', submenu: screenshotMenuItems() },
     { label: 'Печать…', accelerator: 'Ctrl+P', click: () => activeTab()?.wc.print() },
     { label: 'Во весь экран', accelerator: 'F11', click: () => setFullscreen(!fullscreen) },
@@ -1212,9 +1228,9 @@ function readerOptions() {
   return { ...readerPrefs(), dark: nativeTheme.shouldUseDarkColors, accent, accentDark, mobile: false };
 }
 
-const runInReader = (tab, code) => (tab.wc.isDestroyed()
+const runInReader = (tab, code, userGesture = false) => (tab.wc.isDestroyed()
   ? Promise.resolve(null)
-  : tab.wc.executeJavaScriptInIsolatedWorld(READER_WORLD, [{ code }]).catch(() => null));
+  : tab.wc.executeJavaScriptInIsolatedWorld(READER_WORLD, [{ code }], userGesture).catch(() => null));
 
 // Похожа ли страница на статью — тогда в адресной строке появляется кнопка режима чтения
 async function checkReaderable(tab) {
@@ -1337,6 +1353,8 @@ function screenshotMenuItems() {
 function refreshReaders() {
   const code = `window.__glassReader && window.__glassReader.apply(${JSON.stringify(readerOptions())})`;
   for (const t of tabs) if (t.reader) runInReader(t, code);
+  const speak = `window.__glassSpeak && window.__glassSpeak.apply(${JSON.stringify(speakOptions())})`;
+  for (const t of tabs) if (t.speaking) runInReader(t, speak);
 }
 
 // Кнопки на панели режима чтения (размер, шрифт, фон, «закрыть») сообщают о себе через консоль
@@ -1346,6 +1364,7 @@ function onReaderMessage(tab, text) {
   try { msg = JSON.parse(text.slice(READER_MSG.length)); } catch { return; }
   if (!msg || typeof msg !== 'object') return;
   if (msg.type === 'close') { tab.reader = false; sendState(); return; }
+  if (msg.type === 'speak') { if (tab.speaking) toggleSpeakPause(tab); else startSpeak(tab); return; }
   if (msg.type !== 'prefs') return;
   const cur = readerPrefs();
   settings.reader = {
@@ -1357,6 +1376,62 @@ function onReaderMessage(tab, text) {
   // Другие вкладки в режиме чтения получают те же настройки
   const code = `window.__glassReader && window.__glassReader.apply(${JSON.stringify(readerOptions())})`;
   for (const t of tabs) if (t.reader && t !== tab) runInReader(t, code);
+}
+
+// ───────────────────────────── Чтение вслух ─────────────────────────────
+// Голосом, установленным в Windows (speechSynthesis), в том же «мире» скриптов, что и режим чтения.
+// Текст, подсветка абзаца и панель с паузой и скоростью — reader/speak.js (тот же файл, что для Android).
+// В режиме чтения читается статья, иначе — основной текст страницы.
+
+const SPEAK_MSG = '__glassspeak__';
+const SPEAK_RATES = [0.75, 1, 1.25, 1.5, 1.75, 2];
+const SPEAK_SRC = readerSource('speak.js');
+
+const speakRate = () => (SPEAK_RATES.includes(settings.speakRate) ? settings.speakRate : 1);
+
+function speakOptions() {
+  const [accent, accentDark] = READER_ACCENTS[palette()] || READER_ACCENTS.default;
+  return { engine: 'web', rate: speakRate(), dark: nativeTheme.shouldUseDarkColors, accent, accentDark, mobile: false };
+}
+
+async function startSpeak(tab = activeTab()) {
+  if (!tab || tab.pendingUrl || tab.wc.isDestroyed() || !isWebPage(tab.wc.getURL()) || !SPEAK_SRC) return;
+  // Голос можно включить только «по нажатию» — для страницы это нажатие пользователя
+  const code = `(function(){${SPEAK_SRC}\n;return window.__glassSpeak.start(${JSON.stringify(speakOptions())});})()`;
+  const res = await runInReader(tab, code, true);
+  tab.speaking = !!(res && res.ok);
+  if (tab.id === activeId) sendState();
+}
+
+function stopSpeak(tab) {
+  if (!tab) return;
+  tab.speaking = false;
+  runInReader(tab, 'window.__glassSpeak ? window.__glassSpeak.stop() : false');
+  if (tab.id === activeId) sendState();
+}
+
+function toggleSpeakPause(tab) {
+  runInReader(tab, 'window.__glassSpeak ? window.__glassSpeak.toggle() : false', true);
+}
+
+function toggleSpeak(tab = activeTab()) {
+  if (!tab) return;
+  if (tab.speaking) stopSpeak(tab);
+  else startSpeak(tab);
+}
+
+// Панель чтения вслух сообщает о себе через консоль: пауза, остановка, выбранная скорость
+function onSpeakMessage(tab, text) {
+  let msg;
+  try { msg = JSON.parse(text.slice(SPEAK_MSG.length)); } catch { return; }
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'state') {
+    const on = msg.state === 'playing' || msg.state === 'paused';
+    if (tab.speaking !== on) { tab.speaking = on; if (tab.id === activeId) sendState(); }
+  } else if (msg.type === 'rate' && SPEAK_RATES.includes(msg.rate)) {
+    settings.speakRate = msg.rate;
+    saveLater('settings.json', settings);
+  }
 }
 
 // ───────────────────────────── Блокировка рекламы ─────────────────────────────
@@ -1569,6 +1644,7 @@ function showContextMenu(tab, p) {
       { label: 'Копировать', role: 'copy' },
       { label: escMenu(`Найти в Google «${shorten(selection.replace(/\s+/g, ' '), 30)}»`), click: () => createTab(SEARCH + encodeURIComponent(selection), { index: nextIndex() }) },
     );
+    if (isWebPage(wc.getURL()) && !tab.speaking) items.push({ label: 'Читать вслух отсюда', click: () => startSpeak(tab) });
     sep();
   }
   if (!p.linkURL && p.mediaType === 'none' && !p.isEditable && !selection) {
@@ -1579,6 +1655,7 @@ function showContextMenu(tab, p) {
       { type: 'separator' },
       { label: 'Печать…', click: () => wc.print() },
       { label: 'Снимок страницы', enabled: wc === activeTab()?.wc, submenu: screenshotMenuItems() },
+      { label: tab.speaking ? 'Остановить чтение вслух' : 'Читать вслух', enabled: isWebPage(wc.getURL()), click: () => toggleSpeak(tab) },
     );
     sep();
   }
@@ -1600,6 +1677,7 @@ function handleShortcut(input) {
       case 'KeyT': shift ? reopenClosedTab() : newTabFocused(); return true;
       case 'KeyN': if (shift) { newIncognitoTab(); return true; } return false;
       case 'KeyS': if (shift) { toggleSplit(); return true; } return false;
+      case 'KeyU': if (shift) { toggleSpeak(t); return true; } return false;
       case 'KeyW': case 'F4': if (t) closeTab(t.id); return true;
       case 'KeyL': focusAddress(); return true;
       case 'KeyR': if (t) shift ? t.wc.reloadIgnoringCache() : t.wc.reload(); return true;
@@ -1669,6 +1747,7 @@ const commands = {
   shieldMenu: (x, y) => showShieldMenu(x, y),
   toggleBookmark,
   toggleReader: () => toggleReader(),
+  toggleSpeak: () => toggleSpeak(),
   toggleSplit,
   screenshotMenu: (x, y) => popup(screenshotMenuItems(), x, y),
 

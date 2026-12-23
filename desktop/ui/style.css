@@ -191,6 +191,8 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 #star.on { color: var(--accent); }
 #reader.on { color: var(--accent); background: var(--hover); }
 #reader.on svg { fill: currentColor; fill-opacity: .18; }
+#speak.on { color: var(--accent); background: var(--hover); }
+#speak.on svg path:first-child { fill: currentColor; fill-opacity: .25; }
 #star.on svg { fill: currentColor; }
 #shot.done { color: var(--accent); background: var(--hover); }
 #split.on { color: var(--accent); background: var(--hover); }

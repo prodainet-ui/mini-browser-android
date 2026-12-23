@@ -16,6 +16,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.media.AudioAttributes;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -24,6 +25,8 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Message;
 import android.provider.MediaStore;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -66,6 +69,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import androidx.webkit.ProfileStore;
@@ -101,6 +105,7 @@ public class MainActivity extends Activity {
         boolean reader;               // открыт режим чтения
         boolean readerable;           // страница похожа на статью — показываем кнопку режима чтения
         String readerPage;            // адрес страницы (без #), для которой проверялась статья
+        boolean speaking;             // страница читается вслух (или стоит на паузе)
     }
 
     static final String INCOGNITO_PROFILE = "incognito";
@@ -554,6 +559,7 @@ public class MainActivity extends Activity {
         Tab partner = splitPartner(tab);
         if (partner != null) { splitA = null; splitB = null; }   // вторая страница остаётся обычной вкладкой
         tabs.remove(index);
+        if (tab.speaking) speechGone(tab);
         tab.closed = true;
         detach(tab.view);
         tab.view.stopLoading();
@@ -759,6 +765,7 @@ public class MainActivity extends Activity {
             tab.reader = false;        // новая страница открывается в обычном виде
             tab.readerable = false;
             tab.readerPage = pageOf(url);
+            if (tab.speaking) speechGone(tab);   // прежняя страница больше не читается
             tab.favicon = favicon;
             tab.progress = 0;
             if (tab == current) updateUi();
@@ -802,6 +809,7 @@ public class MainActivity extends Activity {
             if (page != null && !page.equals(tab.readerPage)) {
                 tab.readerPage = page;
                 if (tab.reader) closeReader(tab);
+                if (tab.speaking) stopSpeak(tab);
                 tab.readerable = false;
                 view.postDelayed(() -> checkReaderable(tab), 1200);
             }
@@ -843,9 +851,9 @@ public class MainActivity extends Activity {
         @Override
         public boolean onConsoleMessage(ConsoleMessage message) {
             String text = message == null ? null : message.message();
-            if (text == null || !text.startsWith(READER_MSG)) return super.onConsoleMessage(message);
-            onReaderMessage(tab, text.substring(READER_MSG.length()));
-            return true;
+            if (text != null && text.startsWith(READER_MSG)) { onReaderMessage(tab, text.substring(READER_MSG.length())); return true; }
+            if (text != null && text.startsWith(SPEAK_MSG)) { onSpeakMessage(tab, text.substring(SPEAK_MSG.length())); return true; }
+            return super.onConsoleMessage(message);
         }
 
         @Override
@@ -1100,7 +1108,7 @@ public class MainActivity extends Activity {
             M_SHARE = 6, M_DESKTOP = 7, M_DOWNLOADS = 8, M_CLEAR = 9, M_ABOUT = 10,
             M_UPDATE = 13, M_PERF = 14,
             M_INCOG = 15, M_ADBLOCK = 16, M_AD_SITE = 17, M_COOKIE = 18, M_STYLE = 19, M_READER = 20,
-            M_SPLIT = 21, M_SPLIT_SWAP = 22, M_SHOT = 23;
+            M_SPLIT = 21, M_SPLIT_SWAP = 22, M_SHOT = 23, M_SPEAK = 24;
 
     private void showMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
@@ -1117,6 +1125,8 @@ public class MainActivity extends Activity {
         m.add(0, M_FIND, 5, "Найти на странице").setEnabled(web);
         m.add(0, M_READER, 5, "Режим чтения").setCheckable(true)
                 .setChecked(current != null && current.reader).setEnabled(web);
+        m.add(0, M_SPEAK, 5, "Читать вслух").setCheckable(true)
+                .setChecked(current != null && current.speaking).setEnabled(web && current.pendingUrl == null);
         m.add(0, M_SPLIT, 5, "Параллельный просмотр").setCheckable(true).setChecked(splitShown());
         if (splitShown()) m.add(0, M_SPLIT_SWAP, 5, "Поменять страницы местами");
         m.add(0, M_SHOT, 5, "Снимок страницы").setEnabled(current != null && current.pendingUrl == null);
@@ -1143,6 +1153,7 @@ public class MainActivity extends Activity {
                 case M_DOWNLOADS: openDownloads(); break;
                 case M_FIND: openFind(); break;
                 case M_READER: toggleReader(); break;
+                case M_SPEAK: toggleSpeak(); break;
                 case M_SPLIT: toggleSplit(); break;
                 case M_SPLIT_SWAP: swapSplit(); break;
                 case M_SHOT: takeScreenshot(); break;
@@ -1596,6 +1607,10 @@ public class MainActivity extends Activity {
             if ("close".equals(type)) {
                 tab.reader = false;
                 if (tab == current) updateReaderButton();
+            } else if ("speak".equals(type)) {
+                // кнопка «Читать вслух» на панели режима чтения
+                if (tab.speaking) tab.view.evaluateJavascript("window.__glassSpeak && window.__glassSpeak.toggle()", null);
+                else startSpeak(tab);
             } else if ("prefs".equals(type)) {
                 int size = msg.optInt("size", store.readerSize());
                 if (!validReaderSize(size)) size = store.readerSize();
@@ -1608,6 +1623,205 @@ public class MainActivity extends Activity {
             }
         } catch (Exception ignored) {
         }
+    }
+
+    // ───────────────────────────── Чтение вслух ─────────────────────────────
+    // Говорит синтезатор речи телефона (TextToSpeech). Текст, подсветку абзаца и панель с паузой
+    // и скоростью делает assets/reader/speak.js (тот же файл, что в версии для Windows): он присылает
+    // через консоль «читай с куска N», а браузер забирает куски текста и сообщает, какой читается.
+    // В режиме чтения читается статья, иначе — основной текст страницы.
+
+    static final String SPEAK_MSG = "__glassspeak__";
+    static final double[] SPEAK_RATES = {0.75, 1, 1.25, 1.5, 1.75, 2};
+    private String speakScript;
+    private TextToSpeech tts;
+    private boolean ttsReady;
+    private Runnable ttsPending;
+    private Tab speakingTab;          // вкладка, чей текст сейчас звучит
+    private int ttsSession = -1;      // какой запуск чтения на этой вкладке
+    private int ttsLast = -1;         // номер последнего куска в очереди
+    private String ttsLangWarned;
+
+    private static boolean validRate(double r) {
+        for (double x : SPEAK_RATES) if (Math.abs(x - r) < 1e-6) return true;
+        return false;
+    }
+
+    private String speakOptions() {
+        int i = Math.max(0, java.util.Arrays.asList(PALETTE_IDS).indexOf(Store.palette(this)));
+        double rate = validRate(store.speakRate()) ? store.speakRate() : 1;
+        try {
+            return new JSONObject()
+                    .put("engine", "native").put("rate", rate)
+                    .put("dark", isDark())
+                    .put("accent", hex(PALETTE_ACCENT_LIGHT[i]))
+                    .put("accentDark", hex(PALETTE_ACCENT_DARK[i]))
+                    .put("mobile", true)
+                    .toString();
+        } catch (Exception e) {
+            return "{\"engine\":\"native\"}";
+        }
+    }
+
+    private void toggleSpeak() {
+        if (current == null) return;
+        if (current.speaking) stopSpeak(current);
+        else startSpeak(current);
+    }
+
+    private void startSpeak(Tab tab) {
+        if (tab.closed || tab.pendingUrl != null || !isWeb(tab.view.getUrl())) return;
+        if (speakScript == null) speakScript = readAsset("reader/speak.js");
+        if (speakScript.isEmpty()) { toast("Чтение вслух недоступно"); return; }
+        if (speakingTab != null && speakingTab != tab) stopSpeak(speakingTab);   // одновременно читается одна страница
+        ensureTts(null);   // синтезатор запускается заранее, пока страница готовит текст
+        tab.view.evaluateJavascript("(function(){" + speakScript
+                + "\n;return window.__glassSpeak.start(" + speakOptions() + ");})()", result -> {
+            if (result == null || !result.contains("\"ok\":true")) tab.speaking = false;
+        });
+    }
+
+    private void stopSpeak(Tab tab) {
+        if (!tab.closed) tab.view.evaluateJavascript("window.__glassSpeak ? window.__glassSpeak.stop() : false", null);
+        speechGone(tab);
+    }
+
+    /** Текст вкладки больше не читается: страница ушла, вкладка закрыта или чтение остановлено. */
+    private void speechGone(Tab tab) {
+        tab.speaking = false;
+        if (speakingTab == tab) {
+            speakingTab = null;
+            ttsSession = -1;
+            if (tts != null) tts.stop();
+        }
+    }
+
+    private void onSpeakMessage(Tab tab, String json) {
+        try {
+            JSONObject msg = new JSONObject(json);
+            String type = msg.optString("type");
+            if ("state".equals(type)) {
+                String state = msg.optString("state");
+                if ("stopped".equals(state)) speechGone(tab);
+                else if ("playing".equals(state) || "paused".equals(state)) tab.speaking = true;
+            } else if ("rate".equals(type)) {
+                double rate = msg.optDouble("rate", 1);
+                if (validRate(rate)) store.setSpeakRate((float) rate);
+            } else if ("halt".equals(type)) {
+                if (speakingTab == tab && tts != null) { ttsSession = -1; tts.stop(); }
+            } else if ("speak".equals(type)) {
+                int session = msg.optInt("session", -1);
+                int from = msg.optInt("from", 0);
+                double rate = msg.optDouble("rate", 1);
+                String lang = msg.optString("lang", "");
+                if (session < 0 || from < 0 || !validRate(rate)) return;
+                if (!lang.matches("[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*")) lang = "ru-RU";
+                final String language = lang;
+                if (speakingTab != null && speakingTab != tab) stopSpeak(speakingTab);
+                tab.speaking = true;
+                speakingTab = tab;
+                ttsSession = -1;
+                if (tts != null && ttsReady) tts.stop();
+                ensureTts(() -> fetchAndSpeak(tab, session, from, (float) rate, language));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void ensureTts(Runnable then) {
+        if (tts != null && ttsReady) { if (then != null) then.run(); return; }
+        if (then != null) ttsPending = then;
+        if (tts != null) return;   // ещё запускается
+        tts = new TextToSpeech(getApplicationContext(), status -> runOnUiThread(() -> {
+            if (status != TextToSpeech.SUCCESS || tts == null) {
+                if (tts != null) tts.shutdown();
+                tts = null;
+                ttsReady = false;
+                ttsPending = null;
+                toast("На телефоне не работает синтезатор речи. Его можно выбрать в настройках: «Синтез речи» или «Преобразование текста в речь».");
+                Tab t = speakingTab;
+                if (t != null) stopSpeak(t);
+                return;
+            }
+            ttsReady = true;
+            tts.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build());
+            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override public void onStart(String id) { speechEvent("start", id); }
+                @Override public void onDone(String id) { speechEvent("done", id); }
+                @Override @SuppressWarnings("deprecation") public void onError(String id) { speechEvent("error", id); }
+                @Override public void onError(String id, int code) { speechEvent("error", id); }
+            });
+            Runnable r = ttsPending;
+            ttsPending = null;
+            if (r != null) r.run();
+        }));
+    }
+
+    /** Забирает у страницы куски текста и ставит их в очередь синтезатора, начиная с куска from. */
+    private void fetchAndSpeak(Tab tab, int session, int from, float rate, String lang) {
+        if (tab.closed || speakingTab != tab) return;
+        tab.view.evaluateJavascript("window.__glassSpeak ? window.__glassSpeak.chunks() : null", result -> {
+            if (tab.closed || speakingTab != tab || tts == null || !ttsReady) return;
+            try {
+                JSONObject data = new JSONObject(result);
+                if (data.optInt("session", -2) != session) return;
+                JSONArray texts = data.getJSONArray("texts");
+                if (from >= texts.length()) return;
+                setTtsLanguage(lang);
+                tts.setSpeechRate(rate);
+                int max = Math.max(200, TextToSpeech.getMaxSpeechInputLength() - 1);
+                int last = Math.min(texts.length(), 5000) - 1;
+                ttsSession = session;
+                ttsLast = last;
+                for (int i = from; i <= last; i++) {
+                    String text = texts.optString(i, "");
+                    if (text.length() > max) text = text.substring(0, max);
+                    tts.speak(text, i == from ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD, null, "gb" + session + "_" + i);
+                }
+            } catch (Exception e) {
+                stopSpeak(tab);
+            }
+        });
+    }
+
+    private void setTtsLanguage(String lang) {
+        Locale loc = Locale.forLanguageTag(lang);
+        int res = tts.setLanguage(loc);
+        if (res >= TextToSpeech.LANG_AVAILABLE) return;
+        // Казахского голоса часто нет — тогда русский
+        if ("kk".equals(loc.getLanguage()) && tts.setLanguage(new Locale("ru", "RU")) >= TextToSpeech.LANG_AVAILABLE) return;
+        if (!loc.getLanguage().equals(ttsLangWarned)) {
+            ttsLangWarned = loc.getLanguage();
+            toast("В синтезаторе речи нет голоса для языка страницы — его можно скачать в настройках телефона («Синтез речи»)");
+        }
+    }
+
+    /** Синтезатор начал или закончил кусок текста — сообщаем странице, чтобы подсветить абзац. */
+    private void speechEvent(String event, String id) {
+        if (id == null || !id.startsWith("gb")) return;
+        int us = id.indexOf('_');
+        int session, index;
+        try {
+            session = Integer.parseInt(id.substring(2, us));
+            index = Integer.parseInt(id.substring(us + 1));
+        } catch (Exception e) {
+            return;
+        }
+        runOnUiThread(() -> {
+            Tab tab = speakingTab;
+            if (tab == null || tab.closed || session != ttsSession) return;
+            String js;
+            if ("start".equals(event)) js = "start";
+            else if ("done".equals(event) && index >= ttsLast) js = "end";
+            else if ("error".equals(event)) js = "error";
+            else return;
+            if (!"start".equals(js)) speechGone(tab);
+            if ("error".equals(js)) toast("Синтезатор речи не смог прочитать текст");
+            tab.view.evaluateJavascript("window.__glassSpeak && window.__glassSpeak.onNative('" + js + "'," + session + "," + index + ")", null);
+        });
     }
 
     private void updateReaderButton() {
@@ -1877,6 +2091,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (tts != null) { tts.stop(); tts.shutdown(); tts = null; }
         for (Tab t : tabs) t.view.destroy();
         if (updater != null) updater.unregister();
         idleHandler.removeCallbacks(idleCheck);
