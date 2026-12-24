@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Новогодний: нижняя панель — сверху леденцовая лента -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape android:shape="rectangle"><gradient android:angle="270" android:startColor="#FFFFFF" android:endColor="#EEF4FA" /></shape></item>
+    <item android:gravity="top|start" android:left="0dp" android:width="240dp" android:height="3dp"
+        android:drawable="@drawable/gb_newyear_candy" />
+    <item android:gravity="top|start" android:left="240dp" android:width="240dp" android:height="3dp"
+        android:drawable="@drawable/gb_newyear_candy" />
+    <item android:gravity="top|start" android:left="480dp" android:width="240dp" android:height="3dp"
+        android:drawable="@drawable/gb_newyear_candy" />
+    <item android:gravity="top|start" android:left="720dp" android:width="240dp" android:height="3dp"
+        android:drawable="@drawable/gb_newyear_candy" />
+    <item android:gravity="top|start" android:left="960dp" android:width="240dp" android:height="3dp"
+        android:drawable="@drawable/gb_newyear_candy" />
+</layer-list>

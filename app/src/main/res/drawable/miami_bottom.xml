@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Miami city: нижняя панель — сверху неоновая полоска -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape android:shape="rectangle"><gradient android:angle="270" android:startColor="#FFF7FA" android:endColor="#FFE9F1" /></shape></item>
+    <item android:gravity="top|fill_horizontal" android:height="2dp"><shape android:shape="rectangle"><gradient android:angle="0" android:startColor="#FF4F9A" android:centerColor="#FF9E40" android:endColor="#21C7C7" /></shape></item>
+</layer-list>

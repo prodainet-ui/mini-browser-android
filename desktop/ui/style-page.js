@@ -15,6 +15,9 @@ const SWATCH = {
   rose: [['#f2d6e1', '#fdf4f7', '#c2185b'], ['#22191d', '#34272d', '#f48fb1']],
   graphite: [['#d5d7da', '#f6f7f8', '#3c4043'], ['#1b1b1c', '#2d2e30', '#c4c7c5']],
   aero: [['#bfe5f8', '#eef9ff', '#1a8fd8'], ['#0d2a3e', '#12344c', '#5ccbff']],
+  newyear: [['#e3eef8', '#ffffff', '#c62828'], ['#0f2139', '#16283f', '#ff7a7a']],
+  miami: [['#ffd2e2', '#fff7fa', '#d81b78'], ['#220a44', '#241040', '#ff4fa3']],
+  summer: [['#b8e5fb', '#fffdf6', '#e8650a'], ['#0f2a40', '#172d3d', '#ffb74d']],
 };
 
 const GLASS_HINTS = {

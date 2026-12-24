@@ -61,4 +61,52 @@
         <item name="gbAddressBg">@drawable/aero_address</item>
         <item name="gbPillBg">@drawable/aero_pill</item>
     </style>
+    <!-- Новогодний, ночной вариант: тёмно-синее небо, светящаяся гирлянда и белый снег -->
+    <style name="Palette.Newyear">
+        <item name="gbBar">#16283F</item>
+        <item name="gbField">#0E1C2F</item>
+        <item name="gbAccent">#FF7A7A</item>
+        <item name="gbOnAccent">#FFFFFF</item>
+        <item name="gbLine">#2B4263</item>
+        <item name="gbOverlay">#0A1628</item>
+        <item name="gbTabActive">#2A3550</item>
+        <item name="gbStatusBar">#0A1628</item>
+        <item name="gbNavBar">#0F2139</item>
+        <item name="gbTopBg">@drawable/newyear_top</item>
+        <item name="gbBottomBg">@drawable/newyear_bottom</item>
+        <item name="gbAddressBg">@drawable/newyear_address</item>
+        <item name="gbPillBg">@drawable/newyear_pill</item>
+    </style>
+    <!-- Miami city, ночной вариант: фиолетовая ночь, неоновые розовый и бирюзовый -->
+    <style name="Palette.Miami">
+        <item name="gbBar">#241040</item>
+        <item name="gbField">#170A2B</item>
+        <item name="gbAccent">#FF4FA3</item>
+        <item name="gbOnAccent">#FFFFFF</item>
+        <item name="gbLine">#4A2A6E</item>
+        <item name="gbOverlay">#12052A</item>
+        <item name="gbTabActive">#3A1A5C</item>
+        <item name="gbStatusBar">#12052A</item>
+        <item name="gbNavBar">#1C0A36</item>
+        <item name="gbTopBg">@drawable/miami_top</item>
+        <item name="gbBottomBg">@drawable/miami_bottom</item>
+        <item name="gbAddressBg">@drawable/miami_address</item>
+        <item name="gbPillBg">@drawable/miami_pill</item>
+    </style>
+    <!-- Летний, ночной вариант: тёплая летняя ночь, луна и светлячки -->
+    <style name="Palette.Summer">
+        <item name="gbBar">#172D3D</item>
+        <item name="gbField">#0F2230</item>
+        <item name="gbAccent">#FFB74D</item>
+        <item name="gbOnAccent">#2A1A00</item>
+        <item name="gbLine">#2C4A5C</item>
+        <item name="gbOverlay">#081A2A</item>
+        <item name="gbTabActive">#2A3A3E</item>
+        <item name="gbStatusBar">#081A2A</item>
+        <item name="gbNavBar">#0F2A3D</item>
+        <item name="gbTopBg">@drawable/summer_top</item>
+        <item name="gbBottomBg">@drawable/summer_bottom</item>
+        <item name="gbAddressBg">@drawable/summer_address</item>
+        <item name="gbPillBg">@drawable/summer_pill</item>
+    </style>
 </resources>

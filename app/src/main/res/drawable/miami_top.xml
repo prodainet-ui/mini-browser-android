@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Miami city: верхняя панель — закатное небо, внизу справа солнце, небоскрёбы и пальмы -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape android:shape="rectangle"><gradient android:angle="270" android:startColor="#FFEAF3" android:centerColor="#FFD2E2" android:endColor="#FFC3A8" /></shape></item>
+    <item android:gravity="bottom|end" android:width="130dp" android:height="22dp" android:bottom="1dp"
+        android:drawable="@drawable/gb_miami_city" />
+    <item android:gravity="bottom|fill_horizontal" android:height="1dp"><shape android:shape="rectangle"><solid android:color="#F2BCD5" /></shape></item>
+</layer-list>

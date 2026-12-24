@@ -505,6 +505,7 @@ const PALETTES = [
   ['default', 'Стандартная'], ['emerald', 'Изумруд'], ['ocean', 'Океан'],
   ['sunset', 'Закат'], ['rose', 'Роза'], ['graphite', 'Графит'],
   ['aero', 'Frutiger Aero'],
+  ['newyear', 'Новогодний'], ['miami', 'Miami city'], ['summer', 'Летний'],
 ];
 const palette = () => (PALETTES.some(([id]) => id === settings.palette) ? settings.palette : 'default');
 
@@ -1207,6 +1208,7 @@ const READER_ACCENTS = {
   default: ['#1a73e8', '#8ab4f8'], emerald: ['#188038', '#81c995'], ocean: ['#00838f', '#78d9ec'],
   sunset: ['#c5511a', '#fcad70'], rose: ['#c2185b', '#f48fb1'], graphite: ['#3c4043', '#c4c7c5'],
   aero: ['#1a8fd8', '#5ccbff'],
+  newyear: ['#c62828', '#ff7a7a'], miami: ['#d81b78', '#ff4fa3'], summer: ['#e8650a', '#ffb74d'],
 };
 
 const readerSource = name => { try { return fs.readFileSync(path.join(__dirname, 'reader', name), 'utf8'); } catch { return ''; } };

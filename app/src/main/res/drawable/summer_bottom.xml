@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Летний: нижняя панель — сверху морская волна -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape android:shape="rectangle"><gradient android:angle="270" android:startColor="#FFFDF6" android:endColor="#F8F1DF" /></shape></item>
+    <item android:gravity="top|start" android:left="0dp" android:width="240dp" android:height="5dp"
+        android:drawable="@drawable/gb_summer_wave" />
+    <item android:gravity="top|start" android:left="240dp" android:width="240dp" android:height="5dp"
+        android:drawable="@drawable/gb_summer_wave" />
+    <item android:gravity="top|start" android:left="480dp" android:width="240dp" android:height="5dp"
+        android:drawable="@drawable/gb_summer_wave" />
+    <item android:gravity="top|start" android:left="720dp" android:width="240dp" android:height="5dp"
+        android:drawable="@drawable/gb_summer_wave" />
+    <item android:gravity="top|start" android:left="960dp" android:width="240dp" android:height="5dp"
+        android:drawable="@drawable/gb_summer_wave" />
+</layer-list>

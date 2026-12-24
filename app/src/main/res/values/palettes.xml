@@ -69,4 +69,61 @@
         <item name="gbAddressBg">@drawable/aero_address</item>
         <item name="gbPillBg">@drawable/aero_pill</item>
     </style>
+    <!-- Новогодний: морозное небо, гирлянда, снежинки и леденцовая лента. Фоны — drawable/newyear_*.xml -->
+    <style name="Palette.Newyear">
+        <item name="gbBar">#FFFFFF</item>
+        <item name="gbField">#F3F7FB</item>
+        <item name="gbAccent">#C62828</item>
+        <item name="gbOnAccent">#FFFFFF</item>
+        <item name="gbLine">#D3DFEA</item>
+        <item name="gbOverlay">#E6F0F9</item>
+        <item name="gbTabActive">#FDECEC</item>
+        <item name="gbText">#1D2A35</item>
+        <item name="gbMuted">#566878</item>
+        <item name="gbIcon">#2A3B4A</item>
+        <item name="gbStatusBar">#F8FBFF</item>
+        <item name="gbNavBar">#EEF4FA</item>
+        <item name="gbTopBg">@drawable/newyear_top</item>
+        <item name="gbBottomBg">@drawable/newyear_bottom</item>
+        <item name="gbAddressBg">@drawable/newyear_address</item>
+        <item name="gbPillBg">@drawable/newyear_pill</item>
+    </style>
+    <!-- Miami city: розово-персиковый закат, небоскрёбы и пальмы, неоновая полоска. Фоны — drawable/miami_*.xml -->
+    <style name="Palette.Miami">
+        <item name="gbBar">#FFF7FA</item>
+        <item name="gbField">#FDEEF4</item>
+        <item name="gbAccent">#D81B78</item>
+        <item name="gbOnAccent">#FFFFFF</item>
+        <item name="gbLine">#F1CFE0</item>
+        <item name="gbOverlay">#FFE3EE</item>
+        <item name="gbTabActive">#FFE0EE</item>
+        <item name="gbText">#2A1633</item>
+        <item name="gbMuted">#7A5680</item>
+        <item name="gbIcon">#6A2A5E</item>
+        <item name="gbStatusBar">#FFEAF3</item>
+        <item name="gbNavBar">#FFE9F1</item>
+        <item name="gbTopBg">@drawable/miami_top</item>
+        <item name="gbBottomBg">@drawable/miami_bottom</item>
+        <item name="gbAddressBg">@drawable/miami_address</item>
+        <item name="gbPillBg">@drawable/miami_pill</item>
+    </style>
+    <!-- Летний: голубое небо, солнце и облака, тёплый песок и морская волна. Фоны — drawable/summer_*.xml -->
+    <style name="Palette.Summer">
+        <item name="gbBar">#FFFDF6</item>
+        <item name="gbField">#F8F3E6</item>
+        <item name="gbAccent">#E8650A</item>
+        <item name="gbOnAccent">#3A2200</item>
+        <item name="gbLine">#EBE1C9</item>
+        <item name="gbOverlay">#E6F5FD</item>
+        <item name="gbTabActive">#FFF0DC</item>
+        <item name="gbText">#1F2D36</item>
+        <item name="gbMuted">#556A74</item>
+        <item name="gbIcon">#2F4A55</item>
+        <item name="gbStatusBar">#8FD3F7</item>
+        <item name="gbNavBar">#F8F1DF</item>
+        <item name="gbTopBg">@drawable/summer_top</item>
+        <item name="gbBottomBg">@drawable/summer_bottom</item>
+        <item name="gbAddressBg">@drawable/summer_address</item>
+        <item name="gbPillBg">@drawable/summer_pill</item>
+    </style>
 </resources>
