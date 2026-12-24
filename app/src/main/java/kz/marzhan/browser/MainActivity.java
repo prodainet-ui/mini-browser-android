@@ -106,6 +106,10 @@ public class MainActivity extends Activity {
         boolean readerable;           // страница похожа на статью — показываем кнопку режима чтения
         String readerPage;            // адрес страницы (без #), для которой проверялась статья
         boolean speaking;             // страница читается вслух (или стоит на паузе)
+        boolean pinned;               // закреплена: стоит в начале списка и не закрывается случайно
+        boolean muted;                // звук вкладки выключен
+        boolean audible;              // на странице играет видео или звук
+        String pageLang = "";         // язык страницы (атрибут lang) — для кнопки перевода
     }
 
     static final String INCOGNITO_PROFILE = "incognito";
@@ -125,7 +129,7 @@ public class MainActivity extends Activity {
     private LinearLayout tabsList;
     private TextView tabsTitle;
     private TextView tabCount;
-    private ImageButton backBtn, forwardBtn, reloadBtn, readerBtn, splitBtn;
+    private ImageButton backBtn, forwardBtn, reloadBtn, readerBtn, splitBtn, translateBtn;
     private View findBar;
     private EditText findInput;
     private TextView findCount;
@@ -393,6 +397,7 @@ public class MainActivity extends Activity {
         reloadBtn = findViewById(R.id.reload);
         readerBtn = findViewById(R.id.readerBtn);
         splitBtn = findViewById(R.id.splitBtn);
+        translateBtn = findViewById(R.id.translateBtn);
         findBar = findViewById(R.id.findBar);
         findInput = findViewById(R.id.findInput);
         findCount = findViewById(R.id.findCount);
@@ -420,6 +425,7 @@ public class MainActivity extends Activity {
         });
         readerBtn.setOnClickListener(v -> toggleReader());
         splitBtn.setOnClickListener(v -> toggleSplit());
+        translateBtn.setOnClickListener(v -> toggleTranslate());
         findViewById(R.id.home).setOnClickListener(v -> { if (current != null) load(current, START_URL); });
         findViewById(R.id.tabsButton).setOnClickListener(v -> showTabs());
         findViewById(R.id.menu).setOnClickListener(this::showMenu);
@@ -453,13 +459,26 @@ public class MainActivity extends Activity {
                 if (!START_URL.equals(u)) t.title = u;
                 tabs.add(t);
             }
+            for (String p : getSharedPreferences("pins", MODE_PRIVATE).getString("list", "").split(",")) {
+                try {
+                    int i = Integer.parseInt(p.trim());
+                    if (i >= 0 && i < tabs.size()) tabs.get(i).pinned = true;
+                } catch (NumberFormatException ignored) { }
+            }
+            // закреплённые всегда в начале списка (порядок между собой сохраняется)
+            List<Tab> ordered = new ArrayList<>();
+            for (Tab t : tabs) if (t.pinned) ordered.add(t);
+            for (Tab t : tabs) if (!t.pinned) ordered.add(t);
+            boolean reordered = !ordered.equals(tabs);
             SharedPreferences sp = getSharedPreferences("split", MODE_PRIVATE);
             int a = sp.getInt("a", -1), b = sp.getInt("b", -1);
             if (a >= 0 && b >= 0 && a != b && a < tabs.size() && b < tabs.size()) {
                 splitA = tabs.get(a);
                 splitB = tabs.get(b);
             }
-            selectTab(tabs.get(active));
+            Tab activeTab = tabs.get(active);
+            if (reordered) { tabs.clear(); tabs.addAll(ordered); }
+            selectTab(activeTab);
             updateTabCount();
         }
         handleIntent(getIntent());
@@ -497,6 +516,7 @@ public class MainActivity extends Activity {
         super.onPause();
         List<String> urls = new ArrayList<>();
         int active = 0, savedA = -1, savedB = -1;
+        StringBuilder pins = new StringBuilder();
         for (Tab t : tabs) {
             if (t.incognito) continue;
             String u = t.pendingUrl != null ? t.pendingUrl : t.view.getUrl();
@@ -504,9 +524,11 @@ public class MainActivity extends Activity {
             if (t == current) active = urls.size();
             if (t == splitA) savedA = urls.size();
             if (t == splitB) savedB = urls.size();
+            if (t.pinned) pins.append(pins.length() > 0 ? "," : "").append(urls.size());
             urls.add(isStart(u) ? "start" : u);
         }
         store.saveSession(urls, active);
+        getSharedPreferences("pins", MODE_PRIVATE).edit().putString("list", pins.toString()).apply();
         getSharedPreferences("split", MODE_PRIVATE).edit()
                 .putInt("a", savedB >= 0 ? savedA : -1).putInt("b", savedA >= 0 ? savedB : -1).apply();
         store.save();
@@ -525,6 +547,7 @@ public class MainActivity extends Activity {
         if (incognito) tab.title = "Инкогнито";
         tab.view = createWebView(tab);
         int index = current == null ? tabs.size() : tabs.indexOf(current) + 1;
+        index = Math.max(index, pinnedCount());   // новые вкладки — после закреплённых
         tabs.add(index, tab);
         if (url != null) load(tab, url);
         if (select || current == null) selectTab(tab);
@@ -597,6 +620,192 @@ public class MainActivity extends Activity {
         return null;
     }
 
+    // ───── Закреплённые вкладки: в начале списка, без кнопки закрытия ─────
+
+    private int pinnedCount() {
+        int n = 0;
+        for (Tab t : tabs) if (t.pinned) n++;
+        return n;
+    }
+
+    private void setPinned(Tab tab, boolean on) {
+        if (tab == null || tab.incognito || tab.pinned == on) return;
+        tabs.remove(tab);
+        int pins = pinnedCount();
+        tab.pinned = on;
+        tabs.add(pins, tab);    // закреплённая — в конец закреплённых, открепленная — сразу после них
+        toast(on ? "Вкладка закреплена" : "Вкладка откреплена");
+        if (tabsOverlay.getVisibility() == View.VISIBLE) renderTabs();
+    }
+
+    // ───── Звук вкладки ─────
+    // У WebView нет общего выключателя звука, поэтому звук гасится на самой странице:
+    // все видео и аудио получают muted, новые — тоже (следим за страницей).
+
+    static final String SOUND_MSG = "__glasssound__";
+
+    private static String soundScript(boolean muted) {
+        return "(function(){window.__gbMuted=" + muted + ";"
+                + "function mute(m){if(!m.muted){m.muted=true;m.__gbAuto=true;}}"
+                + "if(!window.__gbSound){window.__gbSound=1;var last=null;"
+                + "window.__gbRep=function(){var on=false;document.querySelectorAll('video,audio').forEach(function(m){"
+                + "if(window.__gbMuted)mute(m);"
+                + "if(!m.paused&&!m.ended&&m.readyState>2&&m.volume>0&&(!m.muted||m.__gbAuto))on=true;});"
+                + "if(on!==last){last=on;console.log('" + SOUND_MSG + "'+(on?'1':'0'));}};"
+                + "['play','playing','pause','ended','volumechange','emptied'].forEach(function(e){"
+                + "document.addEventListener(e,function(){setTimeout(window.__gbRep,50);},true);});"
+                + "var play=HTMLMediaElement.prototype.play;HTMLMediaElement.prototype.play=function(){"
+                + "if(window.__gbMuted)mute(this);return play.apply(this,arguments);};}"
+                + "if(!window.__gbMuted)document.querySelectorAll('video,audio').forEach(function(m){"
+                + "if(m.__gbAuto){m.muted=false;m.__gbAuto=false;}});"
+                + "window.__gbRep();})();";
+    }
+
+    private void toggleMute(Tab tab) {
+        if (tab == null || tab.pendingUrl != null) return;
+        tab.muted = !tab.muted;
+        tab.view.evaluateJavascript(soundScript(tab.muted), null);
+        toast(tab.muted ? "Звук вкладки выключен" : "Звук вкладки включён");
+        if (tabsOverlay.getVisibility() == View.VISIBLE) renderTabs();
+    }
+
+    private void onSoundMessage(Tab tab, String value) {
+        boolean on = "1".equals(value);
+        if (tab.audible == on) return;
+        tab.audible = on;
+        if (tabsOverlay.getVisibility() == View.VISIBLE) renderTabs();
+    }
+
+    // ───── Перевод страницы ─────
+    // Бесплатно и без ключей: страница открывается через веб-переводчик Google
+    // (адрес вида сайт.translate.goog). Страницы, где нужен вход, так не переводятся.
+
+    static final String TRANSLATE_SUFFIX = ".translate.goog";
+
+    static boolean isTranslated(String u) {
+        String h = hostOf(u);
+        return h != null && h.endsWith(TRANSLATE_SUFFIX);
+    }
+
+    /** сайт-ru.translate.goog → сайт.ru: точки стали «-», а настоящие дефисы — «--». */
+    static String originalUrl(String u) {
+        try {
+            Uri url = Uri.parse(u);
+            String h = url.getHost();
+            if (h == null || !h.endsWith(TRANSLATE_SUFFIX)) return u;
+            String host = h.substring(0, h.length() - TRANSLATE_SUFFIX.length())
+                    .replace("--", "\0").replace("-", ".").replace("\0", "-");
+            String scheme = url.getQueryParameter("_x_tr_sch");
+            Uri.Builder b = url.buildUpon().scheme(scheme == null ? "https" : scheme)
+                    .encodedAuthority(host + (url.getPort() > 0 ? ":" + url.getPort() : "")).clearQuery();
+            for (String k : url.getQueryParameterNames()) {
+                if (k.startsWith("_x_tr_")) continue;
+                for (String v : url.getQueryParameters(k)) b.appendQueryParameter(k, v);
+            }
+            return b.build().toString();
+        } catch (RuntimeException e) {
+            return u;
+        }
+    }
+
+    private static boolean canTranslate(Tab t) {
+        if (t == null || t.pendingUrl != null) return false;
+        String u = t.view.getUrl();
+        if (u == null) return false;
+        if (isTranslated(u)) return true;
+        return (u.startsWith("http://") || u.startsWith("https://"))
+                && !u.matches("(?i)^https?://(localhost|127\\.|10\\.|192\\.168\\.|\\[).*");
+    }
+
+    private void toggleTranslate() {
+        Tab t = current;
+        if (!canTranslate(t)) return;
+        String u = t.view.getUrl();
+        if (t.reader) closeReader(t);
+        load(t, isTranslated(u) ? originalUrl(u)
+                : "https://translate.google.com/translate?sl=auto&tl=ru&hl=ru&u=" + Uri.encode(u));
+    }
+
+    private static boolean foreignLang(String lang) {
+        return lang != null && !lang.isEmpty() && !lang.startsWith("ru") && !lang.startsWith("und") && !lang.startsWith("x-");
+    }
+
+    private void checkPageLanguage(Tab tab) {
+        tab.pageLang = "";
+        String u = tab.view.getUrl();
+        if (u == null || !u.startsWith("http") || isTranslated(u)) { if (tab == current) updateTranslateButton(); return; }
+        tab.view.evaluateJavascript("(document.documentElement.lang||'').trim().toLowerCase()", v -> {
+            tab.pageLang = v == null ? "" : v.replace("\"", "");
+            if (tab.pageLang.length() > 20 || "null".equals(tab.pageLang)) tab.pageLang = "";
+            if (tab == current) updateTranslateButton();
+        });
+    }
+
+    private void updateTranslateButton() {
+        if (translateBtn == null || current == null) return;
+        boolean translated = current.pendingUrl == null && isTranslated(current.view.getUrl());
+        boolean show = canTranslate(current) && (translated || foreignLang(current.pageLang));
+        translateBtn.setVisibility(show ? View.VISIBLE : View.GONE);
+        translateBtn.setImageTintList(ColorStateList.valueOf(themeColor(translated ? R.attr.gbAccent : R.attr.gbIcon)));
+        translateBtn.setContentDescription(translated ? "Показать оригинал" : "Перевести на русский");
+    }
+
+    // ───── QR-код страницы: открыть ту же ссылку на телефоне или показать другу ─────
+
+    private void showQr() {
+        if (current == null) return;
+        String url = displayUrl(current);
+        if (!url.startsWith("http")) return;
+        Bitmap bmp;
+        try {
+            bmp = QrCode.encode(url).toBitmap(10, 0xFF000000, 0xFFFFFFFF);
+        } catch (IllegalArgumentException e) {
+            toast("Адрес слишком длинный для QR-кода");
+            return;
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(20), dp(4), dp(20), 0);
+        ImageView img = new ImageView(this);
+        img.setImageBitmap(bmp);
+        img.setAdjustViewBounds(true);
+        img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        GradientDrawable frame = new GradientDrawable();
+        frame.setColor(0xFFFFFFFF);
+        frame.setCornerRadius(dp(16));
+        frame.setStroke(dp(3), withAlpha(themeColor(R.attr.gbAccent), 0x66));
+        img.setBackground(frame);
+        img.setPadding(dp(6), dp(6), dp(6), dp(6));
+        int side = Math.min(dp(260), Math.round(getResources().getDisplayMetrics().widthPixels * 0.62f));
+        box.addView(img, new LinearLayout.LayoutParams(side, side));
+        TextView link = new TextView(this);
+        link.setText(url);
+        link.setSingleLine(true);
+        link.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        link.setTextColor(themeColor(R.attr.gbMuted));
+        link.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        link.setPadding(0, dp(10), 0, 0);
+        box.addView(link);
+        String title = current.title;
+        new AlertDialog.Builder(this)
+                .setTitle("QR-код страницы")
+                .setMessage("Наведите камеру другого телефона, чтобы открыть эту страницу на нём.")
+                .setView(box)
+                .setPositiveButton("Готово", null)
+                .setNeutralButton("Копировать ссылку", (d, w) -> {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("Ссылка", url));
+                    toast("Ссылка скопирована");
+                })
+                .setNegativeButton("Сохранить", (d, w) -> {
+                    if (shotBusy) return;
+                    shotBusy = true;
+                    saveScreenshot(QrCode.encode(url).toBitmap(16, 0xFF000000, 0xFFFFFFFF), "QR-код " + (title == null ? "" : title));
+                })
+                .show();
+    }
+
     // ───────────────────────────── Список вкладок ─────────────────────────────
 
     private void showTabs() {
@@ -656,6 +865,7 @@ public class MainActivity extends Activity {
             String u = t.pendingUrl != null ? t.pendingUrl : t.view.getUrl();
             String where = isStart(u) || u == null ? "Начальная страница" : Uri.parse(u).getHost();
             if (splitPartner(t) != null) where = "Рядом · " + where;
+            if (t.pinned) where = "Закреплена · " + where;
             sub.setText(t.incognito ? "Инкогнито · " + where : where);
             if (t.incognito) title.setTextColor(getColor(R.color.incog));
             sub.setSingleLine(true);
@@ -666,13 +876,38 @@ public class MainActivity extends Activity {
             texts.addView(sub);
             row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
 
-            ImageButton close = new ImageButton(this);
-            close.setImageResource(R.drawable.ic_close);
-            close.setImageTintList(ColorStateList.valueOf(themeColor(R.attr.gbIcon)));
-            close.setBackgroundResource(R.drawable.round_ripple);
-            close.setContentDescription("Закрыть вкладку");
-            close.setOnClickListener(v -> closeTab(t));
-            row.addView(close, new LinearLayout.LayoutParams(dp(44), dp(44)));
+            // Звук: динамик, пока вкладка играет звук, или перечёркнутый динамик, если звук выключен
+            if (t.audible || t.muted) {
+                ImageButton sound = new ImageButton(this);
+                sound.setImageResource(t.muted ? R.drawable.ic_muted : R.drawable.ic_sound);
+                sound.setImageTintList(ColorStateList.valueOf(themeColor(t.muted ? R.attr.gbIcon : R.attr.gbAccent)));
+                sound.setBackgroundResource(R.drawable.round_ripple);
+                sound.setContentDescription(t.muted ? "Включить звук вкладки" : "Выключить звук вкладки");
+                sound.setOnClickListener(v -> toggleMute(t));
+                row.addView(sound, new LinearLayout.LayoutParams(dp(44), dp(44)));
+            }
+
+            // Булавка: закрепить или открепить. У закреплённой вкладки нет кнопки «Закрыть»
+            if (!t.incognito) {
+                ImageButton pin = new ImageButton(this);
+                pin.setImageResource(R.drawable.ic_pin);
+                pin.setImageTintList(ColorStateList.valueOf(t.pinned ? themeColor(R.attr.gbAccent)
+                        : withAlpha(themeColor(R.attr.gbIcon), 0x8C)));
+                pin.setBackgroundResource(R.drawable.round_ripple);
+                pin.setContentDescription(t.pinned ? "Открепить вкладку" : "Закрепить вкладку");
+                pin.setOnClickListener(v -> setPinned(t, !t.pinned));
+                row.addView(pin, new LinearLayout.LayoutParams(dp(40), dp(44)));
+            }
+
+            if (!t.pinned) {
+                ImageButton close = new ImageButton(this);
+                close.setImageResource(R.drawable.ic_close);
+                close.setImageTintList(ColorStateList.valueOf(themeColor(R.attr.gbIcon)));
+                close.setBackgroundResource(R.drawable.round_ripple);
+                close.setContentDescription("Закрыть вкладку");
+                close.setOnClickListener(v -> closeTab(t));
+                row.addView(close, new LinearLayout.LayoutParams(dp(44), dp(44)));
+            }
 
             row.setOnClickListener(v -> { selectTab(t); hideTabs(); });
             // Долгое нажатие — открыть эту вкладку рядом с текущей
@@ -771,6 +1006,8 @@ public class MainActivity extends Activity {
             tab.readerable = false;
             tab.readerPage = pageOf(url);
             if (tab.speaking) speechGone(tab);   // прежняя страница больше не читается
+            tab.audible = false;
+            tab.pageLang = "";
             tab.favicon = favicon;
             tab.progress = 0;
             if (tab == current) updateUi();
@@ -801,6 +1038,8 @@ public class MainActivity extends Activity {
                 injectStartData(tab);
             }
             checkReaderable(tab);
+            checkPageLanguage(tab);
+            if (url != null && url.startsWith("http")) view.evaluateJavascript(soundScript(tab.muted), null);
             if (tab == current) updateUi();
         }
 
@@ -808,7 +1047,7 @@ public class MainActivity extends Activity {
         public void doUpdateVisitedHistory(WebView view, String url, boolean isReload) {
             if (tab.pendingUrl != null) return;
             if (!isReload && !tab.incognito && url != null && (url.startsWith("http://") || url.startsWith("https://")))
-                store.addHistory(url, view.getTitle());
+                store.addHistory(isTranslated(url) ? originalUrl(url) : url, view.getTitle());
             // Сайт сменил статью без перезагрузки (адрес изменился не только после #) — выходим из режима чтения
             String page = pageOf(url);
             if (page != null && !page.equals(tab.readerPage)) {
@@ -858,6 +1097,7 @@ public class MainActivity extends Activity {
             String text = message == null ? null : message.message();
             if (text != null && text.startsWith(READER_MSG)) { onReaderMessage(tab, text.substring(READER_MSG.length())); return true; }
             if (text != null && text.startsWith(SPEAK_MSG)) { onSpeakMessage(tab, text.substring(SPEAK_MSG.length())); return true; }
+            if (text != null && text.startsWith(SOUND_MSG)) { onSoundMessage(tab, text.substring(SOUND_MSG.length())); return true; }
             return super.onConsoleMessage(message);
         }
 
@@ -1078,6 +1318,7 @@ public class MainActivity extends Activity {
     private String displayUrl(Tab t) {
         String u = t.pendingUrl != null ? t.pendingUrl : t.view.getUrl();
         if (u == null || isStart(u) || "about:blank".equals(u)) return "";
+        if (isTranslated(u)) return originalUrl(u);   // переведённая страница показывает свой настоящий адрес
         return u;
     }
 
@@ -1093,6 +1334,7 @@ public class MainActivity extends Activity {
         forwardBtn.setEnabled(forward);
         forwardBtn.setAlpha(forward ? 1f : 0.35f);
         updateReaderButton();
+        updateTranslateButton();
         updateSplitButton();
         updateProgress();
         updateTabCount();
@@ -1113,7 +1355,8 @@ public class MainActivity extends Activity {
             M_SHARE = 6, M_DESKTOP = 7, M_DOWNLOADS = 8, M_CLEAR = 9, M_ABOUT = 10,
             M_UPDATE = 13, M_PERF = 14,
             M_INCOG = 15, M_ADBLOCK = 16, M_AD_SITE = 17, M_COOKIE = 18, M_STYLE = 19, M_READER = 20,
-            M_SPLIT = 21, M_SPLIT_SWAP = 22, M_SHOT = 23, M_SPEAK = 24;
+            M_SPLIT = 21, M_SPLIT_SWAP = 22, M_SHOT = 23, M_SPEAK = 24,
+            M_PIN = 25, M_MUTE = 26, M_TRANSLATE = 27, M_QR = 28;
 
     private void showMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
@@ -1135,6 +1378,14 @@ public class MainActivity extends Activity {
         m.add(0, M_SPLIT, 5, "Параллельный просмотр").setCheckable(true).setChecked(splitShown());
         if (splitShown()) m.add(0, M_SPLIT_SWAP, 5, "Поменять страницы местами");
         m.add(0, M_SHOT, 5, "Снимок страницы").setEnabled(current != null && current.pendingUrl == null);
+        m.add(0, M_TRANSLATE, 5, "Перевести на русский").setCheckable(true)
+                .setChecked(current != null && current.pendingUrl == null && isTranslated(current.view.getUrl()))
+                .setEnabled(canTranslate(current));
+        m.add(0, M_QR, 6, "QR-код страницы").setEnabled(web);
+        m.add(0, M_PIN, 6, "Закрепить вкладку").setCheckable(true)
+                .setChecked(current != null && current.pinned).setEnabled(current != null && !current.incognito);
+        m.add(0, M_MUTE, 6, "Выключить звук вкладки").setCheckable(true)
+                .setChecked(current != null && current.muted).setEnabled(current != null && current.pendingUrl == null);
         m.add(0, M_SHARE, 6, "Поделиться ссылкой").setEnabled(web);
         m.add(0, M_DESKTOP, 7, "Версия для ПК").setCheckable(true).setChecked(store.desktopMode());
         m.add(0, M_PERF, 7, "Производительный режим").setCheckable(true).setChecked(store.performance());
@@ -1162,6 +1413,10 @@ public class MainActivity extends Activity {
                 case M_SPLIT: toggleSplit(); break;
                 case M_SPLIT_SWAP: swapSplit(); break;
                 case M_SHOT: takeScreenshot(); break;
+                case M_TRANSLATE: toggleTranslate(); break;
+                case M_QR: showQr(); break;
+                case M_PIN: if (current != null) setPinned(current, !current.pinned); break;
+                case M_MUTE: toggleMute(current); break;
                 case M_SHARE: share(url); break;
                 case M_DESKTOP: toggleDesktopMode(); break;
                 case M_PERF: togglePerformance(); break;
@@ -2074,7 +2329,7 @@ public class MainActivity extends Activity {
         if (current != null && current.reader) { closeReader(current); return; }
         if (address.hasFocus()) { address.clearFocus(); hideKeyboard(); return; }
         if (current != null && current.view.canGoBack()) { current.view.goBack(); return; }
-        if (tabs.size() > 1 && current != null) { closeTab(current); return; }
+        if (tabs.size() > 1 && current != null && !current.pinned) { closeTab(current); return; }
         super.onBackPressed();
     }
 
