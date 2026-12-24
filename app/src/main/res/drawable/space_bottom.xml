@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Космос: нижняя панель — сверху цветная полоска стиля -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape android:shape="rectangle"><gradient android:angle="270" android:startColor="#FBFBFF" android:endColor="#EFEFFB" /></shape></item>
+    <item android:gravity="top|fill_horizontal" android:height="3dp"><shape android:shape="rectangle"><gradient android:angle="0" android:startColor="#7C4DFF" android:centerColor="#5B4CDB" android:endColor="#00B8D4" /></shape></item>
+</layer-list>

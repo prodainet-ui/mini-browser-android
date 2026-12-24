@@ -176,12 +176,13 @@ public class MainActivity extends Activity {
     // ───── Цветовая тема: оттенок панелей и цвет выделения (поверх светлой или тёмной темы) ─────
 
     static final String[] PALETTE_IDS = {"default", "emerald", "ocean", "sunset", "rose", "graphite", "aero",
-            "newyear", "miami", "summer"};
+            "newyear", "miami", "summer", "autumn", "spring", "space"};
     static final String[] PALETTE_NAMES = {"Стандартная", "Изумруд", "Океан", "Закат", "Роза", "Графит", "Frutiger Aero",
-            "Новогодний", "Miami city", "Летний"};
+            "Новогодний", "Miami city", "Летний", "Осенний", "Весенний", "Космос"};
     static final int[] PALETTE_STYLES = {0, R.style.Palette_Emerald, R.style.Palette_Ocean,
             R.style.Palette_Sunset, R.style.Palette_Rose, R.style.Palette_Graphite, R.style.Palette_Aero,
-            R.style.Palette_Newyear, R.style.Palette_Miami, R.style.Palette_Summer};
+            R.style.Palette_Newyear, R.style.Palette_Miami, R.style.Palette_Summer,
+            R.style.Palette_Autumn, R.style.Palette_Spring, R.style.Palette_Space};
 
     /** Накладывает выбранную палитру на тему окна. Вызывается до создания интерфейса. */
     private void applyPalette() {
@@ -255,9 +256,9 @@ public class MainActivity extends Activity {
     static final String[] THEME_NAMES = {"Как в системе", "Светлая", "Тёмная"};
     /** Цвет акцента каждой палитры — для кружков в списке тем (светлый и тёмный вариант). */
     static final int[] PALETTE_ACCENT_LIGHT = {0xFF1A73E8, 0xFF188038, 0xFF00838F, 0xFFC5511A, 0xFFC2185B, 0xFF3C4043, 0xFF1A8FD8,
-            0xFFC62828, 0xFFD81B78, 0xFFE8650A};
+            0xFFC62828, 0xFFD81B78, 0xFFE8650A, 0xFFC4501A, 0xFFD1477A, 0xFF5B4CDB};
     static final int[] PALETTE_ACCENT_DARK = {0xFF8AB4F8, 0xFF81C995, 0xFF78D9EC, 0xFFFCAD70, 0xFFF48FB1, 0xFFC4C7C5, 0xFF5CCBFF,
-            0xFFFF7A7A, 0xFFFF4FA3, 0xFFFFB74D};
+            0xFFFF7A7A, 0xFFFF4FA3, 0xFFFFB74D, 0xFFFFB26B, 0xFFFF8FB8, 0xFFA493FF};
 
     private void showStyle() {
         final String[] chosen = {Store.theme(this), Store.palette(this)};

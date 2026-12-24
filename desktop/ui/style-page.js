@@ -18,6 +18,9 @@ const SWATCH = {
   newyear: [['#e3eef8', '#ffffff', '#c62828'], ['#0f2139', '#16283f', '#ff7a7a']],
   miami: [['#ffd2e2', '#fff7fa', '#d81b78'], ['#220a44', '#241040', '#ff4fa3']],
   summer: [['#b8e5fb', '#fffdf6', '#e8650a'], ['#0f2a40', '#172d3d', '#ffb74d']],
+  autumn: [['#ffe3bf', '#fffaf2', '#c4501a'], ['#2a170e', '#2e1b10', '#ffb26b']],
+  spring: [['#fde6ef', '#fffbfc', '#d1477a'], ['#21182c', '#271c31', '#ff8fb8']],
+  space: [['#e2e3ff', '#fbfbff', '#5b4cdb'], ['#0b1030', '#12173a', '#a493ff']],
 };
 
 const GLASS_HINTS = {

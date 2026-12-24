@@ -109,4 +109,49 @@
         <item name="gbAddressBg">@drawable/summer_address</item>
         <item name="gbPillBg">@drawable/summer_pill</item>
     </style>
+    <style name="Palette.Autumn">
+        <item name="gbBar">#2E1B10</item>
+        <item name="gbField">#20130B</item>
+        <item name="gbAccent">#FFB26B</item>
+        <item name="gbOnAccent">#2A1205</item>
+        <item name="gbLine">#4E3220</item>
+        <item name="gbOverlay">#1A0F09</item>
+        <item name="gbTabActive">#3E2616</item>
+        <item name="gbStatusBar">#1A0F09</item>
+        <item name="gbNavBar">#24150D</item>
+        <item name="gbTopBg">@drawable/autumn_top</item>
+        <item name="gbBottomBg">@drawable/autumn_bottom</item>
+        <item name="gbAddressBg">@drawable/autumn_address</item>
+        <item name="gbPillBg">@drawable/autumn_pill</item>
+    </style>
+    <style name="Palette.Spring">
+        <item name="gbBar">#271C31</item>
+        <item name="gbField">#181120</item>
+        <item name="gbAccent">#FF8FB8</item>
+        <item name="gbOnAccent">#3A0F22</item>
+        <item name="gbLine">#45334F</item>
+        <item name="gbOverlay">#140E1C</item>
+        <item name="gbTabActive">#3A2846</item>
+        <item name="gbStatusBar">#140E1C</item>
+        <item name="gbNavBar">#1D1526</item>
+        <item name="gbTopBg">@drawable/spring_top</item>
+        <item name="gbBottomBg">@drawable/spring_bottom</item>
+        <item name="gbAddressBg">@drawable/spring_address</item>
+        <item name="gbPillBg">@drawable/spring_pill</item>
+    </style>
+    <style name="Palette.Space">
+        <item name="gbBar">#12173A</item>
+        <item name="gbField">#090D26</item>
+        <item name="gbAccent">#A493FF</item>
+        <item name="gbOnAccent">#FFFFFF</item>
+        <item name="gbLine">#2B3170</item>
+        <item name="gbOverlay">#050816</item>
+        <item name="gbTabActive">#252C66</item>
+        <item name="gbStatusBar">#050816</item>
+        <item name="gbNavBar">#0B1030</item>
+        <item name="gbTopBg">@drawable/space_top</item>
+        <item name="gbBottomBg">@drawable/space_bottom</item>
+        <item name="gbAddressBg">@drawable/space_address</item>
+        <item name="gbPillBg">@drawable/space_pill</item>
+    </style>
 </resources>

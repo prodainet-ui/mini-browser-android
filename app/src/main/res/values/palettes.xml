@@ -126,4 +126,61 @@
         <item name="gbAddressBg">@drawable/summer_address</item>
         <item name="gbPillBg">@drawable/summer_pill</item>
     </style>
+    <!-- Осенний: тёплое янтарное небо, справа ветка клёна и падающие листья. Фоны — drawable/autumn_*.xml -->
+    <style name="Palette.Autumn">
+        <item name="gbBar">#FFFAF2</item>
+        <item name="gbField">#FBF1E3</item>
+        <item name="gbAccent">#C4501A</item>
+        <item name="gbOnAccent">#FFFFFF</item>
+        <item name="gbLine">#EFD9BD</item>
+        <item name="gbOverlay">#FFEBD2</item>
+        <item name="gbTabActive">#FFE8D4</item>
+        <item name="gbText">#3A2414</item>
+        <item name="gbMuted">#7A5A40</item>
+        <item name="gbIcon">#5A3A24</item>
+        <item name="gbStatusBar">#FFF4E0</item>
+        <item name="gbNavBar">#FBEFDD</item>
+        <item name="gbTopBg">@drawable/autumn_top</item>
+        <item name="gbBottomBg">@drawable/autumn_bottom</item>
+        <item name="gbAddressBg">@drawable/autumn_address</item>
+        <item name="gbPillBg">@drawable/autumn_pill</item>
+    </style>
+    <!-- Весенний: розово-мятное небо, справа ветка сакуры и лепестки. Фоны — drawable/spring_*.xml -->
+    <style name="Palette.Spring">
+        <item name="gbBar">#FFFBFC</item>
+        <item name="gbField">#F8F1F4</item>
+        <item name="gbAccent">#D1477A</item>
+        <item name="gbOnAccent">#FFFFFF</item>
+        <item name="gbLine">#F0D6E1</item>
+        <item name="gbOverlay">#FDEAF1</item>
+        <item name="gbTabActive">#FCE1EC</item>
+        <item name="gbText">#33212B</item>
+        <item name="gbMuted">#7D5B6B</item>
+        <item name="gbIcon">#5E3A4C</item>
+        <item name="gbStatusBar">#FFF3F7</item>
+        <item name="gbNavBar">#F8EEF3</item>
+        <item name="gbTopBg">@drawable/spring_top</item>
+        <item name="gbBottomBg">@drawable/spring_bottom</item>
+        <item name="gbAddressBg">@drawable/spring_address</item>
+        <item name="gbPillBg">@drawable/spring_pill</item>
+    </style>
+    <!-- Космос: сиреневое небо (ночью глубокий космос), звёзды, планета с кольцом и комета. Фоны — drawable/space_*.xml -->
+    <style name="Palette.Space">
+        <item name="gbBar">#FBFBFF</item>
+        <item name="gbField">#F2F2FB</item>
+        <item name="gbAccent">#5B4CDB</item>
+        <item name="gbOnAccent">#FFFFFF</item>
+        <item name="gbLine">#D9D8F2</item>
+        <item name="gbOverlay">#E8E8FF</item>
+        <item name="gbTabActive">#E6E3FF</item>
+        <item name="gbText">#1E1C3A</item>
+        <item name="gbMuted">#5D5A85</item>
+        <item name="gbIcon">#3B367A</item>
+        <item name="gbStatusBar">#F2F2FF</item>
+        <item name="gbNavBar">#EFEFFB</item>
+        <item name="gbTopBg">@drawable/space_top</item>
+        <item name="gbBottomBg">@drawable/space_bottom</item>
+        <item name="gbAddressBg">@drawable/space_address</item>
+        <item name="gbPillBg">@drawable/space_pill</item>
+    </style>
 </resources>
