@@ -141,6 +141,28 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 .tab.narrow { padding: 0; justify-content: center; }
 .tab.narrow .title { display: none; }
 
+/* Звук вкладки: динамик, по нажатию звук выключается */
+.tab .audio {
+  width: 22px; height: 22px; border-radius: 50%; flex: none;
+  display: flex; align-items: center; justify-content: center; color: var(--muted);
+}
+.tab .audio[hidden] { display: none; }
+.tab .audio svg { width: 15px; height: 15px; stroke-width: 1.9; }
+.tab .audio:hover { background: var(--press); color: var(--text); }
+.tab .audio[data-icon="sound"] { color: var(--accent); }
+.tab.narrow.has-audio .fav { display: none; }
+
+/* Закреплённые вкладки: узкий значок слева, без кнопки закрытия */
+.tab.pinned {
+  flex: none; min-width: 0; width: auto; padding: 0 11px; gap: 4px; justify-content: center;
+}
+.tab.pinned .title, .tab.pinned .close { display: none; }
+.tab.pinned:not(.active)::after {
+  content: ""; position: absolute; left: 50%; bottom: 3px; width: 4px; height: 4px; margin-left: -2px;
+  border-radius: 50%; background: var(--accent); opacity: .55;
+}
+.tab.pinned + .tab:not(.pinned) { margin-left: 4px; }
+
 .spinner {
   width: 14px;
   height: 14px;
@@ -194,6 +216,7 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 #speak.on { color: var(--accent); background: var(--hover); }
 #speak.on svg path:first-child { fill: currentColor; fill-opacity: .25; }
 #star.on svg { fill: currentColor; }
+#translate.on { color: var(--accent); background: var(--hover); }
 #shot.done { color: var(--accent); background: var(--hover); }
 #split.on { color: var(--accent); background: var(--hover); }
 #split.on svg { fill: currentColor; fill-opacity: .18; }

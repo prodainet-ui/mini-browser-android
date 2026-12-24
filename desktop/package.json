@@ -27,6 +27,8 @@
       "preload.js",
       "start-preload.js",
       "cursors.js",
+      "qr.js",
+      "qr-preload.js",
       "reader/**",
       "ui/**",
       "package.json"

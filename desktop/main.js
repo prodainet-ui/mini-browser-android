@@ -1,7 +1,7 @@
 'use strict';
 
 const {
-  app, BaseWindow, WebContentsView, ipcMain, Menu, shell, clipboard,
+  app, BaseWindow, BrowserWindow, WebContentsView, ipcMain, Menu, shell, clipboard,
   session, nativeTheme, screen, dialog, net, Notification, nativeImage,
 } = require('electron');
 const path = require('path');
@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const { pathToFileURL } = require('url');
 const cursors = require('./cursors');
+const qr = require('./qr');
 
 const APP_NAME = 'Glassbrowser';
 // Системное размытие Acrylic есть только в Windows 11 22H2 (сборка 22621) и новее.
@@ -210,7 +211,7 @@ function restoreSession() {
   const active = Math.min(Math.max(saved.active || 0, 0), list.length - 1);
   const saved2url = u => (u === 'start' ? START_URL : u === 'style' ? STYLE_URL : u);
   list.forEach((t, i) => createTab(saved2url(t.url),
-    { activate: false, lazy: i !== active, title: t.url === 'start' ? 'Новая вкладка' : t.url === 'style' ? 'Стиль' : t.title }));
+    { activate: false, lazy: i !== active, pinned: !!t.pinned, title: t.url === 'start' ? 'Новая вкладка' : t.url === 'style' ? 'Стиль' : t.title }));
   const sp = saved.split;
   if (sp && Number.isInteger(sp.a) && Number.isInteger(sp.b) && sp.a !== sp.b && tabs[sp.a] && tabs[sp.b])
     split = { a: tabs[sp.a].id, b: tabs[sp.b].id, ratio: splitRatio() };
@@ -222,14 +223,14 @@ function saveAll() {
   const saved = tabs.filter(t => !t.incognito)
     .map(t => {
       const u = t.pendingUrl || t.wc.getURL();
-      return { tab: t, url: isStartUrl(u) ? 'start' : isStyleUrl(u) ? 'style' : displayUrl(t), title: t.title };
+      return { tab: t, url: isStartUrl(u) ? 'start' : isStyleUrl(u) ? 'style' : displayUrl(t), title: t.title, pinned: !!t.pinned };
     })
     .filter(t => t.url);
   const savedIndex = id => saved.findIndex(e => e.tab.id === id);
   const sp = split && { a: savedIndex(split.a), b: savedIndex(split.b) };
   writeJson('session.json', {
     active: Math.max(0, savedIndex(activeId)),
-    tabs: saved.map(({ url, title }) => ({ url, title })),
+    tabs: saved.map(({ url, title, pinned }) => ({ url, title, ...(pinned ? { pinned: true } : {}) })),
     ...(sp && sp.a >= 0 && sp.b >= 0 ? { split: sp } : {}),
   });
   const b = win.getNormalBounds();
@@ -241,7 +242,12 @@ function saveAll() {
 // ───────────────────────────── Вкладки ─────────────────────────────
 
 function createTab(url, opts = {}) {
-  const { activate = true, lazy = false, title, index, incognito = false } = opts;
+  const { activate = true, lazy = false, title, incognito = false, pinned = false } = opts;
+  let { index } = opts;
+  // Закреплённые вкладки всегда стоят слева, обычные — после них
+  const pins = pinnedCount();
+  if (pinned) index = index != null && index >= 0 && index <= pins ? index : pins;
+  else if (index != null && index < pins) index = pins;
   const view = new WebContentsView({
     webPreferences: {
       contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true,
@@ -255,7 +261,7 @@ function createTab(url, opts = {}) {
   const tab = {
     id: nextId++, view, wc: view.webContents,
     title: title || (incognito ? 'Инкогнито' : 'Новая вкладка'), favicon: null, loading: false, errorUrl: null, pendingUrl: null,
-    incognito,
+    incognito, pinned: !!pinned && !incognito, audible: false,
   };
   if (index != null && index >= 0 && index <= tabs.length) tabs.splice(index, 0, tab);
   else tabs.push(tab);
@@ -284,6 +290,7 @@ function displayUrl(tab) {
   if (isStartUrl(u)) return '';
   if (isStyleUrl(u)) return STYLE_ADDRESS;
   if (tab.errorUrl && u.startsWith('data:')) return tab.errorUrl;
+  if (isTranslatedUrl(u)) return originalUrl(u);   // переведённая страница показывает свой настоящий адрес
   return u === 'about:blank' ? '' : u;
 }
 
@@ -311,7 +318,7 @@ function closeTab(id) {
   const [tab] = tabs.splice(i, 1);
   const url = displayUrl(tab);
   if (url && !tab.incognito) {
-    closedTabs.push({ url, title: tab.title, index: i });
+    closedTabs.push({ url, title: tab.title, index: i, pinned: !!tab.pinned });
     if (closedTabs.length > 25) closedTabs.shift();
   }
   win.contentView.removeChildView(tab.view);
@@ -337,7 +344,7 @@ function newTabFocused() {
 
 function reopenClosedTab() {
   const c = closedTabs.pop();
-  if (c) createTab(c.url, { index: c.index, title: c.title });
+  if (c) createTab(c.url, { index: c.index, title: c.title, pinned: c.pinned });
 }
 
 function switchTab(delta) {
@@ -346,8 +353,45 @@ function switchTab(delta) {
   activateTab(tabs[(i + delta + tabs.length) % tabs.length].id, true);
 }
 
+// ───── Закреплённые вкладки: маленькие значки слева, не закрываются случайно ─────
+
+function pinnedCount() { return tabs.filter(t => t.pinned).length; }
+
+function setPinned(tab, on) {
+  if (!tab || tab.incognito || !!tab.pinned === !!on) return;
+  tabs.splice(tabs.indexOf(tab), 1);
+  const pins = pinnedCount();
+  tab.pinned = !!on;
+  tabs.splice(pins, 0, tab);           // закреплённая — в конец закреплённых, открепленная — сразу после них
+  layout();
+  sendState();
+  saveAll();
+}
+
+// Вкладка, которую нельзя закрыть случайно (Ctrl+W, средняя кнопка мыши, «Закрыть другие»)
+const closableByShortcut = tab => !!tab && !tab.pinned;
+
+// ───── Звук вкладки ─────
+
+function toggleMute(tab = activeTab()) {
+  if (!tab || tab.wc.isDestroyed()) return;
+  tab.wc.setAudioMuted(!tab.wc.isAudioMuted());
+  sendState();
+}
+
+function refreshAudible(tab) {
+  if (tab.wc.isDestroyed()) return;
+  const now = tab.wc.isCurrentlyAudible();
+  if (now !== tab.audible) { tab.audible = now; sendState(); }
+}
+
 function wireTab(tab) {
   const { wc } = tab;
+
+  // Звук: значок динамика на вкладке, пока страница играет звук или звук выключен
+  wc.on('audio-state-changed', e => { tab.audible = typeof e?.audible === 'boolean' ? e.audible : wc.isCurrentlyAudible(); sendState(); });
+  wc.on('media-started-playing', () => setTimeout(() => refreshAudible(tab), 300));
+  wc.on('media-paused', () => setTimeout(() => refreshAudible(tab), 300));
 
   wc.on('page-title-updated', (_e, title) => {
     if (tab.pendingUrl) return; // выгруженная вкладка сохраняет прежнее название
@@ -364,7 +408,7 @@ function wireTab(tab) {
     if (settings.cookieReject === false || !/^https?:/i.test(wc.getURL())) return;
     wc.executeJavaScriptInIsolatedWorld(1001, [{ code: COOKIE_SCRIPT }]).catch(() => {});
   });
-  wc.on('did-stop-loading', () => { tab.loading = false; sendState(); checkReaderable(tab); });
+  wc.on('did-stop-loading', () => { tab.loading = false; sendState(); checkReaderable(tab); checkPageLanguage(tab); });
   // Уходим на другую страницу — чтение вслух прежней страницы останавливается
   wc.on('did-start-navigation', (details, ...rest) => {
     const inPage = typeof details === 'object' && details ? details.isSameDocument : rest[1];
@@ -376,12 +420,13 @@ function wireTab(tab) {
     tab.reader = false;        // новая страница открывается в обычном виде
     tab.readerable = false;
     tab.speaking = false;
+    tab.pageLang = '';
     tab.lastPageUrl = url;
     if (!url.startsWith('data:')) {
       tab.errorUrl = null;
       tab.favicon = null;
       blockedOnPage.delete(wc.id);
-      if (!tab.incognito) addHistory(url, wc.getTitle());
+      if (!tab.incognito) addHistory(isTranslatedUrl(url) ? originalUrl(url) : url, wc.getTitle());
     }
     sendState();
   });
@@ -937,7 +982,10 @@ function sendState() {
 
   notifySplitPickers();
   chromeSend('state', {
-    tabs: tabs.map(x => ({ id: x.id, title: x.title, favicon: x.favicon, loading: x.loading && !x.pendingUrl, incognito: !!x.incognito, split: !!splitPartner(x.id) })),
+    tabs: tabs.map(x => ({
+      id: x.id, title: x.title, favicon: x.favicon, loading: x.loading && !x.pendingUrl, incognito: !!x.incognito, split: !!splitPartner(x.id),
+      pinned: !!x.pinned, audible: !!x.audible, muted: !x.wc.isDestroyed() && x.wc.isAudioMuted(),
+    })),
     split: splitShown(),
     incognito: !!t?.incognito,
     shield: shieldState(t),
@@ -945,6 +993,9 @@ function sendState() {
     readerable: !!t && !t.pendingUrl && (!!t.readerable || !!t.reader),
     speakable: !!t && !t.pendingUrl && isWebPage(displayUrl(t)),
     speaking: !!t?.speaking,
+    translated: !!t && !t.pendingUrl && isTranslatedUrl(t.wc.getURL()),
+    translatable: !!t && canTranslate(t) && (isTranslatedUrl(t.wc.getURL()) || foreignLang(t.pageLang)),
+    muted: !!t && !t.wc.isDestroyed() && t.wc.isAudioMuted(),
     activeId,
     url,
     secure: url.startsWith('https://'),
@@ -1138,6 +1189,15 @@ function mainMenuTemplate() {
       ],
     },
     { label: 'Найти на странице…', accelerator: 'Ctrl+F', click: openFind },
+    {
+      label: 'Перевести на русский', type: 'checkbox', accelerator: 'Ctrl+Shift+Y',
+      checked: !!activeTab() && isTranslatedUrl(activeTab().wc.getURL()), enabled: canTranslate(activeTab()), click: () => toggleTranslate(),
+    },
+    { label: 'QR-код страницы', enabled: !!activeTab() && isWebPage(displayUrl(activeTab())), click: () => showQr(activeTab()) },
+    {
+      label: 'Выключить звук вкладки', type: 'checkbox', checked: !!activeTab() && !activeTab().wc.isDestroyed() && activeTab().wc.isAudioMuted(),
+      enabled: !!activeTab(), click: () => toggleMute(),
+    },
     { label: 'Параллельный просмотр', type: 'checkbox', accelerator: 'Ctrl+Shift+S', checked: splitShown(), enabled: !!activeTab(), click: toggleSplit },
     {
       label: 'Режим чтения', type: 'checkbox', accelerator: 'F9', checked: !!activeTab()?.reader,
@@ -1441,6 +1501,123 @@ function onSpeakMessage(tab, text) {
 // Скачиваются при первом запуске, хранятся на диске и обновляются раз в неделю.
 
 let blocker = null;
+// ───────────────────────────── Перевод страницы ─────────────────────────────
+// Бесплатно и без ключей: страница открывается через веб-переводчик Google
+// (translate.google.com → адрес вида сайт.translate.goog). Ссылки на переведённой
+// странице тоже ведут на перевод. Страницы, где нужен вход в аккаунт, так не переводятся:
+// переводчик открывает их без ваших cookie.
+
+const TRANSLATE_SUFFIX = '.translate.goog';
+
+function isTranslatedUrl(u) {
+  try { return new URL(u).hostname.endsWith(TRANSLATE_SUFFIX); } catch { return false; }
+}
+
+// сайт-ru.translate.goog → сайт.ru: в имени точки стали «-», а настоящие дефисы — «--»
+function originalUrl(u) {
+  try {
+    const url = new URL(u);
+    if (!url.hostname.endsWith(TRANSLATE_SUFFIX)) return u;
+    const host = url.hostname.slice(0, -TRANSLATE_SUFFIX.length)
+      .replace(/--/g, '\u0000').replace(/-/g, '.').replace(/\u0000/g, '-');
+    const scheme = url.searchParams.get('_x_tr_sch') || 'https';
+    for (const k of [...url.searchParams.keys()]) if (k.startsWith('_x_tr_')) url.searchParams.delete(k);
+    const q = url.searchParams.toString();
+    return `${scheme}://${host}${url.port ? ':' + url.port : ''}${url.pathname}${q ? '?' + q : ''}${url.hash}`;
+  } catch { return u; }
+}
+
+const translateUrl = u => `https://translate.google.com/translate?sl=auto&tl=ru&hl=ru&u=${encodeURIComponent(u)}`;
+
+function canTranslate(tab) {
+  if (!tab || tab.pendingUrl || tab.wc.isDestroyed()) return false;
+  const u = tab.wc.getURL();
+  if (isTranslatedUrl(u)) return true;
+  // Сайты на своих адресах (localhost, сеть дома) переводчик открыть не сможет
+  return isWebPage(u) && !/^https?:\/\/(localhost|127\.|10\.|192\.168\.|\[)/i.test(u);
+}
+
+function toggleTranslate(tab = activeTab()) {
+  if (!canTranslate(tab)) return;
+  const u = tab.wc.getURL();
+  if (tab.reader) closeReader(tab);
+  loadInTab(tab, isTranslatedUrl(u) ? originalUrl(u) : translateUrl(u));
+}
+
+// Язык страницы — чтобы показать кнопку перевода только у нерусских страниц
+async function checkPageLanguage(tab) {
+  tab.pageLang = '';
+  if (tab.wc.isDestroyed() || !isWebPage(tab.wc.getURL()) || isTranslatedUrl(tab.wc.getURL())) { sendState(); return; }
+  try {
+    tab.pageLang = String(await tab.wc.executeJavaScriptInIsolatedWorld(1003, [{
+      code: "(document.documentElement.lang || (document.querySelector('meta[http-equiv=\"content-language\" i]') || {}).content || '').trim().toLowerCase()",
+    }]) || '').slice(0, 20);
+  } catch { tab.pageLang = ''; }
+  sendState();
+}
+
+const foreignLang = lang => !!lang && !/^(ru|und|x-)/.test(lang);
+
+// ───────────────────────────── QR-код страницы ─────────────────────────────
+
+let qrWin = null;
+let qrData = null;
+
+function qrImage(url, scale = 8) {
+  const bmp = qr.toBitmap(qr.encode(url), scale);
+  return nativeImage.createFromBitmap(bmp.data, { width: bmp.width, height: bmp.height });
+}
+
+function showQr(tab = activeTab()) {
+  const url = tab && displayUrl(tab);
+  if (!isWebPage(url)) return;
+  let image;
+  try { image = qrImage(url); } catch { dialog.showMessageBox(win, { type: 'info', message: 'Адрес слишком длинный для QR-кода' }); return; }
+  qrData = { url, title: tab.title || hostOf(url), host: hostOf(url), image };
+  if (qrWin && !qrWin.isDestroyed()) { qrWin.webContents.reload(); qrWin.focus(); return; }
+  qrWin = new BrowserWindow({
+    parent: win, modal: true, width: 380, height: 540, resizable: false, minimizable: false, maximizable: false,
+    title: 'QR-код страницы', icon: path.join(__dirname, 'ui', 'icon.png'), autoHideMenuBar: true, show: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#202124' : '#ffffff',
+    webPreferences: { preload: path.join(__dirname, 'qr-preload.js'), contextIsolation: true, sandbox: true },
+  });
+  qrWin.setMenu(null);
+  qrWin.loadFile(path.join(__dirname, 'ui', 'qr.html'));
+  qrWin.once('ready-to-show', () => qrWin?.show());
+  qrWin.on('closed', () => { qrWin = null; qrData = null; });
+  qrWin.webContents.on('before-input-event', (e, input) => { if (input.type === 'keyDown' && input.key === 'Escape') { e.preventDefault(); qrWin?.close(); } });
+}
+
+const fromQrWindow = e => !!qrWin && !qrWin.isDestroyed() && e.sender === qrWin.webContents;
+
+ipcMain.handle('qr:get', e => {
+  if (!fromQrWindow(e) || !qrData) return null;
+  const dark = nativeTheme.shouldUseDarkColors;
+  return {
+    url: qrData.url, title: qrData.title, image: qrData.image.toDataURL(),
+    palette: palette(), dark, accent: (READER_ACCENTS[palette()] || READER_ACCENTS.default)[dark ? 1 : 0],
+  };
+});
+
+ipcMain.handle('qr:action', async (e, action) => {
+  if (!fromQrWindow(e) || !qrData) return false;
+  switch (action) {
+    case 'copy-link': clipboard.writeText(qrData.url); return true;
+    case 'copy-image': clipboard.writeImage(qrData.image); return true;
+    case 'save': {
+      const name = `qr-${(qrData.host || 'page').replace(/[^\w.-]+/g, '_')}.png`;
+      const r = await dialog.showSaveDialog(qrWin, {
+        title: 'Сохранить QR-код', defaultPath: path.join(app.getPath('downloads'), name),
+        filters: [{ name: 'Картинка PNG', extensions: ['png'] }],
+      });
+      if (r.canceled || !r.filePath) return false;
+      try { fs.writeFileSync(r.filePath, qrImage(qrData.url, 12).toPNG()); return true; } catch { return false; }
+    }
+    case 'close': qrWin?.close(); return true;
+  }
+  return false;
+});
+
 const blockedOnPage = new Map();       // webContents.id → сколько заблокировано на текущей странице
 
 const hostOf = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
@@ -1657,6 +1834,8 @@ function showContextMenu(tab, p) {
       { type: 'separator' },
       { label: 'Печать…', click: () => wc.print() },
       { label: 'Снимок страницы', enabled: wc === activeTab()?.wc, submenu: screenshotMenuItems() },
+      { label: isTranslatedUrl(wc.getURL()) ? 'Показать оригинал' : 'Перевести на русский', enabled: canTranslate(tab), click: () => toggleTranslate(tab) },
+      { label: 'QR-код страницы', enabled: isWebPage(displayUrl(tab)), click: () => showQr(tab) },
       { label: tab.speaking ? 'Остановить чтение вслух' : 'Читать вслух', enabled: isWebPage(wc.getURL()), click: () => toggleSpeak(tab) },
     );
     sep();
@@ -1680,7 +1859,8 @@ function handleShortcut(input) {
       case 'KeyN': if (shift) { newIncognitoTab(); return true; } return false;
       case 'KeyS': if (shift) { toggleSplit(); return true; } return false;
       case 'KeyU': if (shift) { toggleSpeak(t); return true; } return false;
-      case 'KeyW': case 'F4': if (t) closeTab(t.id); return true;
+      case 'KeyY': if (shift) { toggleTranslate(t); return true; } return false;
+      case 'KeyW': case 'F4': if (closableByShortcut(t)) closeTab(t.id); return true;
       case 'KeyL': focusAddress(); return true;
       case 'KeyR': if (t) shift ? t.wc.reloadIgnoringCache() : t.wc.reload(); return true;
       case 'F5': t?.wc.reloadIgnoringCache(); return true;
@@ -1742,6 +1922,8 @@ const commands = {
   home: () => navigateActive(HOME),
   newTab: newTabFocused,
   closeTab: id => closeTab(id),
+  closeTabSoft: id => { const t = tabs.find(x => x.id === id); if (closableByShortcut(t)) closeTab(id); },
+  toggleMute: id => toggleMute(tabs.find(x => x.id === id)),
   activate: id => activateTab(id, true),
   focusPage: () => activeTab()?.wc.focus(),
   resetZoom: () => zoom(activeTab(), 0),
@@ -1751,6 +1933,7 @@ const commands = {
   toggleReader: () => toggleReader(),
   toggleSpeak: () => toggleSpeak(),
   toggleSplit,
+  toggleTranslate: () => toggleTranslate(),
   screenshotMenu: (x, y) => popup(screenshotMenuItems(), x, y),
 
   openBookmark: (i, inNewTab) => {
@@ -1786,10 +1969,16 @@ const commands = {
     const tab = tabs.find(t => t.id === id);
     if (!tab) return;
     const i = tabs.indexOf(tab);
+    const others = tabs.filter(t => t !== tab && !t.pinned);
+    const right = tabs.slice(i + 1).filter(t => !t.pinned);
+    const muted = !tab.wc.isDestroyed() && tab.wc.isAudioMuted();
     popup([
       { label: 'Новая вкладка справа', click: () => { createTab(HOME, { index: i + 1 }); focusAddress(); } },
       { label: 'Обновить', click: () => (tab.pendingUrl ? activateTab(tab.id) : tab.wc.reload()) },
       { label: 'Дублировать', click: () => createTab(displayUrl(tab) || HOME, { index: i + 1 }) },
+      { label: tab.pinned ? 'Открепить вкладку' : 'Закрепить вкладку', enabled: !tab.incognito, click: () => setPinned(tab, !tab.pinned) },
+      { label: muted ? 'Включить звук вкладки' : 'Выключить звук вкладки', click: () => toggleMute(tab) },
+      { label: 'QR-код страницы', enabled: isWebPage(displayUrl(tab)), click: () => showQr(tab) },
       { type: 'separator' },
       ...(splitPartner(tab.id) ? [
         { label: 'Поменять страницы местами', click: swapSplit },
@@ -1802,9 +1991,9 @@ const commands = {
         { label: 'Открыть рядом новую вкладку', click: () => { activateTab(tab.id); openSplit(); } },
         { type: 'separator' },
       ]),
-      { label: 'Закрыть', accelerator: 'Ctrl+W', click: () => closeTab(tab.id) },
-      { label: 'Закрыть другие вкладки', enabled: tabs.length > 1, click: () => tabs.filter(t => t !== tab).forEach(t => closeTab(t.id)) },
-      { label: 'Закрыть вкладки справа', enabled: i < tabs.length - 1, click: () => tabs.slice(i + 1).forEach(t => closeTab(t.id)) },
+      { label: 'Закрыть', ...(tab.pinned ? {} : { accelerator: 'Ctrl+W' }), click: () => closeTab(tab.id) },
+      { label: 'Закрыть другие вкладки', enabled: others.length > 0, click: () => others.forEach(t => closeTab(t.id)) },
+      { label: 'Закрыть вкладки справа', enabled: right.length > 0, click: () => right.forEach(t => closeTab(t.id)) },
       { type: 'separator' },
       { label: 'Восстановить закрытую вкладку', accelerator: 'Ctrl+Shift+T', enabled: closedTabs.length > 0, click: reopenClosedTab },
     ], x, y);

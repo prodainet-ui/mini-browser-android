@@ -26,6 +26,9 @@ const ICONS = {
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.4-4.4"/>',
   lock: '<rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.1"/>',
+  sound: '<path d="M4 9.5h3.5L12 5.8v12.4l-4.5-3.7H4z"/><path d="M15.5 9.2a4 4 0 0 1 0 5.6"/><path d="M18.2 6.6a7.6 7.6 0 0 1 0 10.8"/>',
+  muted: '<path d="M4 9.5h3.5L12 5.8v12.4l-4.5-3.7H4z"/><path d="M15.5 9.5l5 5M20.5 9.5l-5 5"/>',
+  translate: '<path d="M3.5 5.5h9M8 3.5v2M10.8 5.5c-.8 3.6-3.4 6.4-6.8 8"/><path d="M5.6 8.8c1.2 2 3 3.6 5.2 4.6"/><path d="M12 20.5l4.2-9.5 4.3 9.5M13.4 17.4h5.6"/>',
   globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
 };
 const svg = name => `<svg viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -132,6 +135,11 @@ function render() {
   speak.classList.toggle('on', !!state.speaking);
   speak.title = state.speaking ? 'Остановить чтение вслух (Ctrl+Shift+U)' : 'Читать вслух (Ctrl+Shift+U)';
 
+  const tr = $('translate');
+  tr.hidden = !state.translatable;
+  tr.classList.toggle('on', !!state.translated);
+  tr.title = state.translated ? 'Показать оригинал (Ctrl+Shift+Y)' : 'Перевести на русский (Ctrl+Shift+Y)';
+
   const split = $('split');
   split.classList.toggle('on', !!state.split);
   split.title = state.split ? 'Закрыть параллельный просмотр (Ctrl+Shift+S)' : 'Параллельный просмотр: две страницы рядом (Ctrl+Shift+S)';
@@ -189,7 +197,16 @@ function renderTabs() {
     el.classList.toggle('active', t.id === state.activeId);
     el.classList.toggle('incog', !!t.incognito);
     el.classList.toggle('split', !!t.split);
-    el.title = t.title;
+    el.classList.toggle('pinned', !!t.pinned);
+    el.title = t.pinned ? `${t.title}\nЗакреплённая вкладка` : t.title;
+
+    // Звук: динамик, пока вкладка играет звук, перечёркнутый динамик, если звук выключен
+    const audio = el.querySelector('.audio');
+    const audioIcon = t.muted ? 'muted' : t.audible ? 'sound' : '';
+    el.classList.toggle('has-audio', !!audioIcon);
+    audio.hidden = !audioIcon;
+    if (audioIcon && audio.dataset.icon !== audioIcon) setIcon(audio, audioIcon);
+    audio.title = t.muted ? 'Включить звук вкладки' : 'Выключить звук вкладки';
     const title = el.querySelector('.title');
     if (title.textContent !== t.title) title.textContent = t.title;
 
@@ -210,7 +227,7 @@ function renderTabs() {
 
   // Узкие вкладки показывают только значок
   requestAnimationFrame(() => {
-    for (const el of box.children) el.classList.toggle('narrow', el.getBoundingClientRect().width < 90);
+    for (const el of box.children) el.classList.toggle('narrow', !el.classList.contains('pinned') && el.getBoundingClientRect().width < 90);
   });
 }
 
@@ -219,13 +236,15 @@ function createTabElement(id) {
   el.className = 'tab';
   el.dataset.id = id;
   el.setAttribute('role', 'tab');
-  el.innerHTML = `<span class="fav"></span><span class="title"></span><button class="close" title="Закрыть вкладку (Ctrl+W)">${svg('close')}</button>`;
+  el.innerHTML = `<span class="fav"></span><span class="title"></span><button class="audio" hidden></button><button class="close" title="Закрыть вкладку (Ctrl+W)">${svg('close')}</button>`;
 
   el.addEventListener('mousedown', e => {
-    if (e.button === 0 && !e.target.closest('.close')) api.send('activate', id);
+    if (e.button === 0 && !e.target.closest('.close, .audio')) api.send('activate', id);
     if (e.button === 1) e.preventDefault();
   });
-  el.addEventListener('auxclick', e => { if (e.button === 1) api.send('closeTab', id); });
+  // Средняя кнопка не закрывает закреплённую вкладку
+  el.addEventListener('auxclick', e => { if (e.button === 1) api.send('closeTabSoft', id); });
+  el.querySelector('.audio').addEventListener('click', e => { e.stopPropagation(); api.send('toggleMute', id); });
   el.querySelector('.close').addEventListener('click', e => { e.stopPropagation(); api.send('closeTab', id); });
   el.addEventListener('contextmenu', e => { e.preventDefault(); api.send('tabMenu', id, e.clientX, e.clientY); });
   return el;
@@ -243,6 +262,7 @@ $('home').addEventListener('click', () => api.send('home'));
 $('star').addEventListener('click', () => api.send('toggleBookmark'));
 $('reader').addEventListener('click', () => api.send('toggleReader'));
 $('speak').addEventListener('click', () => api.send('toggleSpeak'));
+$('translate').addEventListener('click', () => api.send('toggleTranslate'));
 $('zoom').addEventListener('click', () => api.send('resetZoom'));
 $('split').addEventListener('click', () => api.send('toggleSplit'));
 $('shot').addEventListener('click', e => { const r = e.currentTarget.getBoundingClientRect(); api.send('screenshotMenu', Math.round(r.left), Math.round(r.bottom + 2)); });
