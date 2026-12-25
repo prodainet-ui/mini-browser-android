@@ -184,15 +184,37 @@ function render() {
 
 // ───────────────────────────── Вкладки ─────────────────────────────
 
+let renamingGroup = null;
+
 function renderTabs() {
   const box = $('tabs');
-  const existing = new Map([...box.children].map(el => [Number(el.dataset.id), el]));
+  const existing = new Map([...box.children].map(el => [el.dataset.key, el]));
+  const groups = new Map((state.groups || []).map(g => [g.id, g]));
+  let pos = 0;
+  const place = el => { if (box.children[pos] !== el) box.insertBefore(el, box.children[pos] || null); pos++; };
+  let lastGroup = 0;
 
-  state.tabs.forEach((t, i) => {
-    let el = existing.get(t.id);
+  state.tabs.forEach(t => {
+    // Подпись группы перед её первой вкладкой
+    const g = groups.get(t.group);
+    if (g && t.group !== lastGroup) {
+      let chip = existing.get('g' + g.id);
+      if (!chip) chip = createGroupChip(g.id);
+      existing.delete('g' + g.id);
+      place(chip);
+      renderGroupChip(chip, g, state.tabs.filter(x => x.group === g.id).length);
+    }
+    lastGroup = t.group || 0;
+
+    let el = existing.get(String(t.id));
     if (!el) el = createTabElement(t.id);
-    existing.delete(t.id);
-    if (box.children[i] !== el) box.insertBefore(el, box.children[i] || null);
+    existing.delete(String(t.id));
+    place(el);
+
+    el.classList.toggle('grouped', !!g);
+    el.style.setProperty('--group', g ? g.hex : 'transparent');
+    // В свёрнутой группе вкладки спрятаны (кроме текущей)
+    el.hidden = !!g && g.collapsed && t.id !== state.activeId;
 
     el.classList.toggle('active', t.id === state.activeId);
     el.classList.toggle('incog', !!t.incognito);
@@ -227,14 +249,63 @@ function renderTabs() {
 
   // Узкие вкладки показывают только значок
   requestAnimationFrame(() => {
-    for (const el of box.children) el.classList.toggle('narrow', !el.classList.contains('pinned') && el.getBoundingClientRect().width < 90);
+    for (const el of box.children) {
+      if (el.classList.contains('tab')) el.classList.toggle('narrow', !el.classList.contains('pinned') && el.getBoundingClientRect().width < 90);
+    }
   });
 }
+
+function createGroupChip(gid) {
+  const el = document.createElement('div');
+  el.className = 'group-chip';
+  el.dataset.key = 'g' + gid;
+  el.dataset.gid = gid;
+  el.innerHTML = '<span class="g-name"></span><span class="g-count"></span>';
+  el.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
+  el.addEventListener('click', e => { if (!e.target.closest('input')) api.send('toggleGroup', gid); });
+  el.addEventListener('contextmenu', e => { e.preventDefault(); api.send('groupMenu', gid, e.clientX, e.clientY); });
+  return el;
+}
+
+function renderGroupChip(el, g, count) {
+  el.style.setProperty('--group', g.hex);
+  el.classList.toggle('collapsed', !!g.collapsed);
+  el.classList.toggle('unnamed', !g.name);
+  el.title = `${g.name || 'Группа без названия'} · вкладок: ${count}\nЩелчок — ${g.collapsed ? 'развернуть' : 'свернуть'}, правая кнопка — меню группы`;
+  el.querySelector('.g-count').textContent = g.collapsed ? String(count) : '';
+  const nameEl = el.querySelector('.g-name');
+  if (renamingGroup === g.id) {
+    if (nameEl.querySelector('input')) return;
+    const input = document.createElement('input');
+    input.value = g.name;
+    input.placeholder = 'Название';
+    input.maxLength = 40;
+    const finish = save => {
+      if (renamingGroup !== g.id) return;
+      renamingGroup = null;
+      if (save) api.send('renameGroup', g.id, input.value); else render();
+    };
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter') finish(true);
+      if (e.key === 'Escape') finish(false);
+      e.stopPropagation();
+    });
+    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('click', e => e.stopPropagation());
+    nameEl.replaceChildren(input);
+    requestAnimationFrame(() => { input.focus(); input.select(); });
+  } else if (nameEl.textContent !== g.name || nameEl.querySelector('input')) {
+    nameEl.textContent = g.name;
+  }
+}
+
+api.on('rename-group', gid => { renamingGroup = gid; render(); });
 
 function createTabElement(id) {
   const el = document.createElement('div');
   el.className = 'tab';
   el.dataset.id = id;
+  el.dataset.key = String(id);
   el.setAttribute('role', 'tab');
   el.innerHTML = `<span class="fav"></span><span class="title"></span><button class="audio" hidden></button><button class="close" title="Закрыть вкладку (Ctrl+W)">${svg('close')}</button>`;
 

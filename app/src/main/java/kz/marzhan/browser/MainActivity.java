@@ -110,12 +110,14 @@ public class MainActivity extends Activity {
         boolean muted;                // звук вкладки выключен
         boolean audible;              // на странице играет видео или звук
         String pageLang = "";         // язык страницы (атрибут lang) — для кнопки перевода
+        boolean darkApplied;          // страница перекрашена в тёмную
     }
 
     static final String INCOGNITO_PROFILE = "incognito";
     private volatile boolean adblockOn = true;
     private volatile java.util.Set<String> adAllowed = new java.util.HashSet<>();
     private String cookieScript = "";
+    private String darkScript = "";
 
     private final List<Tab> tabs = new ArrayList<>();
     private Tab current;
@@ -384,6 +386,7 @@ public class MainActivity extends Activity {
             cookieScript = out.toString("UTF-8");
         } catch (Exception ignored) {
         }
+        darkScript = readAsset("start/dark-sites.js");
         deleteIncognitoProfile();
 
         address = findViewById(R.id.address);
@@ -1014,6 +1017,12 @@ public class MainActivity extends Activity {
             if (tab == current) updateUi();
         }
 
+        // Страница начала рисоваться — затемняем сразу, чтобы не мелькала белым
+        @Override
+        public void onPageCommitVisible(WebView view, String url) {
+            if (tab.pendingUrl == null) applyDarkPage(tab, false);
+        }
+
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             if (!adblockOn || request.isForMainFrame()) return null;
@@ -1040,6 +1049,7 @@ public class MainActivity extends Activity {
             }
             checkReaderable(tab);
             checkPageLanguage(tab);
+            applyDarkPage(tab, true);
             if (url != null && url.startsWith("http")) view.evaluateJavascript(soundScript(tab.muted), null);
             if (tab == current) updateUi();
         }
@@ -1357,7 +1367,7 @@ public class MainActivity extends Activity {
             M_UPDATE = 13, M_PERF = 14,
             M_INCOG = 15, M_ADBLOCK = 16, M_AD_SITE = 17, M_COOKIE = 18, M_STYLE = 19, M_READER = 20,
             M_SPLIT = 21, M_SPLIT_SWAP = 22, M_SHOT = 23, M_SPEAK = 24,
-            M_PIN = 25, M_MUTE = 26, M_TRANSLATE = 27, M_QR = 28;
+            M_PIN = 25, M_MUTE = 26, M_TRANSLATE = 27, M_QR = 28, M_DARK = 29, M_DARK_SITE = 30;
 
     private void showMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
@@ -1383,6 +1393,10 @@ public class MainActivity extends Activity {
                 .setChecked(current != null && current.pendingUrl == null && isTranslated(current.view.getUrl()))
                 .setEnabled(canTranslate(current));
         m.add(0, M_QR, 6, "QR-код страницы").setEnabled(web);
+        m.add(0, M_DARK, 6, "Тёмные сайты").setCheckable(true).setChecked(store.darkPages());
+        if (store.darkPages() && web && current.pageHost != null)
+            m.add(0, M_DARK_SITE, 6, "Затемнять " + current.pageHost).setCheckable(true)
+                    .setChecked(!store.darkOff().contains(current.pageHost));
         m.add(0, M_PIN, 6, "Закрепить вкладку").setCheckable(true)
                 .setChecked(current != null && current.pinned).setEnabled(current != null && !current.incognito);
         m.add(0, M_MUTE, 6, "Выключить звук вкладки").setCheckable(true)
@@ -1416,6 +1430,8 @@ public class MainActivity extends Activity {
                 case M_SHOT: takeScreenshot(); break;
                 case M_TRANSLATE: toggleTranslate(); break;
                 case M_QR: showQr(); break;
+                case M_DARK: toggleDarkPages(); break;
+                case M_DARK_SITE: toggleDarkForSite(); break;
                 case M_PIN: if (current != null) setPinned(current, !current.pinned); break;
                 case M_MUTE: toggleMute(current); break;
                 case M_SHARE: share(url); break;
@@ -1668,6 +1684,46 @@ public class MainActivity extends Activity {
         store.setAdblock(adblockOn);
         if (current != null && current.pendingUrl == null) current.view.reload();
         toast(adblockOn ? "Блокировка рекламы включена" : "Блокировка рекламы выключена");
+    }
+
+    private String readAsset(String name) {
+        try (java.io.InputStream in = getAssets().open(name)) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            return out.toString("UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    // ───── Тёмные сайты: светлые страницы становятся тёмными (уже тёмные не трогаем) ─────
+
+    private void applyDarkPage(Tab tab, boolean recheck) {
+        String u = tab.view.getUrl();
+        if (darkScript.isEmpty() || u == null || !(u.startsWith("http://") || u.startsWith("https://"))) return;
+        boolean on = store.darkPages() && !store.darkOff().contains(hostOf(u));
+        if (!on && !tab.darkApplied) return;
+        tab.view.evaluateJavascript(darkScript + "\n;window.__gbDark(" + on + "," + recheck + ");",
+                v -> tab.darkApplied = "\"on\"".equals(v));
+    }
+
+    private void toggleDarkPages() {
+        store.setDarkPages(!store.darkPages());
+        for (Tab t : tabs) if (t.pendingUrl == null) applyDarkPage(t, false);
+        toast(store.darkPages() ? "Тёмные сайты включены" : "Тёмные сайты выключены");
+    }
+
+    private void toggleDarkForSite() {
+        if (current == null || current.pageHost == null) return;
+        java.util.Set<String> set = store.darkOff();
+        String site = current.pageHost;
+        boolean off = !set.contains(site);
+        if (off) set.add(site); else set.remove(site);
+        store.setDarkOff(set);
+        for (Tab t : tabs) if (t.pendingUrl == null && site.equals(t.pageHost)) applyDarkPage(t, false);
+        toast(off ? site + " не затемняется" : site + " затемняется");
     }
 
     private void toggleSiteAllowed() {

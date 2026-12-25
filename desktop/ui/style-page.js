@@ -91,6 +91,12 @@ function render(s) {
     });
   }
 
+  const ds = $('dark-sites');
+  ds.replaceChildren();
+  for (const [id, label, hint] of [['off', 'Как есть', 'Сайты в своих цветах'], ['on', 'Тёмные сайты', 'Светлые страницы становятся тёмными (Ctrl+Shift+D)']]) {
+    option(ds, id, s.darkSites, 'darkSites', b => b.append(el('span', 'label', label), el('span', 'hint', hint)));
+  }
+
   const glassBlocked = !s.glassSupported || s.performance;
   const note = $('glass-note');
   note.hidden = !glassBlocked;
