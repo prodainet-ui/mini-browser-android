@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Осенний, ночной вариант: поле адреса — капсула с тонкой кромкой -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient android:angle="270" android:startColor="#2A190F" android:endColor="#20130B" />
+    <stroke android:width="1dp" android:color="#573A26" />
+    <corners android:radius="22dp" />
+</shape>

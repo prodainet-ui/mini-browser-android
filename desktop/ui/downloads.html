@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <title>Загрузки</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="style-page.css">
+  <link rel="stylesheet" href="downloads.css">
+</head>
+<body>
+  <main>
+    <header class="dl-head">
+      <div>
+        <h1>Загрузки</h1>
+        <p class="lead" id="summary">Все скачанные файлы. Загрузку можно поставить на паузу и продолжить.</p>
+      </div>
+      <div class="dl-tools">
+        <input id="search" type="search" placeholder="Найти загрузку" aria-label="Найти загрузку">
+        <button id="folder" class="dl-btn">Открыть папку</button>
+        <button id="clear" class="dl-btn">Очистить список</button>
+      </div>
+    </header>
+    <section id="list" class="dl-list" aria-live="polite"></section>
+    <p id="empty" class="dl-empty" hidden>Загрузок пока нет. Скачанные файлы появятся здесь.</p>
+  </main>
+  <script src="downloads-page.js"></script>
+</body>
+</html>

@@ -14,6 +14,12 @@ html[data-palette="ocean"] { --accent: #00838f; --accent-soft: rgba(0, 131, 143,
 html[data-palette="sunset"] { --accent: #c5511a; --accent-soft: rgba(197, 81, 26, .1); }
 html[data-palette="rose"] { --accent: #c2185b; --accent-soft: rgba(194, 24, 91, .1); }
 html[data-palette="graphite"] { --accent: #3c4043; --accent-soft: rgba(60, 64, 67, .1); }
+html[data-palette="newyear"] { --bg: #f6f9fc; --line: #d3dfea; --accent: #c62828; --accent-soft: rgba(198, 40, 40, .09); }
+html[data-palette="miami"] { --bg: #fff5f9; --line: #f1cfe0; --accent: #d81b78; --accent-soft: rgba(216, 27, 120, .09); }
+html[data-palette="summer"] { --bg: #fffbef; --line: #ebe1c9; --accent: #e8650a; --accent-soft: rgba(232, 101, 10, .1); }
+html[data-palette="autumn"] { --bg: #fff7ec; --line: #efd9bd; --accent: #c4501a; --accent-soft: rgba(196, 80, 26, .09); }
+html[data-palette="spring"] { --bg: #fff7fa; --line: #f0d6e1; --accent: #d1477a; --accent-soft: rgba(209, 71, 122, .09); }
+html[data-palette="space"] { --bg: #f6f6ff; --line: #d9d8f2; --accent: #5b4cdb; --accent-soft: rgba(91, 76, 219, .09); }
 html[data-palette="aero"] { --bg: #e9f7ff; --line: #a9d8ee; --accent: #1a8fd8; --accent-soft: rgba(26, 143, 216, .12); }
 @media (prefers-color-scheme: dark) {
   html[data-palette="emerald"] { --accent: #81c995; --accent-soft: rgba(129, 201, 149, .14); }
@@ -21,6 +27,12 @@ html[data-palette="aero"] { --bg: #e9f7ff; --line: #a9d8ee; --accent: #1a8fd8; -
   html[data-palette="sunset"] { --accent: #fcad70; --accent-soft: rgba(252, 173, 112, .14); }
   html[data-palette="rose"] { --accent: #f48fb1; --accent-soft: rgba(244, 143, 177, .14); }
   html[data-palette="graphite"] { --accent: #c4c7c5; --accent-soft: rgba(196, 199, 197, .14); }
+  html[data-palette="newyear"] { --bg: #0f1d31; --card: #16283f; --line: #2b4263; --accent: #ff7a7a; --accent-soft: rgba(255, 122, 122, .14); }
+  html[data-palette="miami"] { --bg: #170a2b; --card: #241040; --line: #4a2a6e; --accent: #ff4fa3; --accent-soft: rgba(255, 79, 163, .15); }
+  html[data-palette="summer"] { --bg: #0f2230; --card: #172d3d; --line: #2c4a5c; --accent: #ffb74d; --accent-soft: rgba(255, 183, 77, .14); }
+  html[data-palette="autumn"] { --bg: #1f120b; --card: #2e1b10; --line: #4e3220; --accent: #ffb26b; --accent-soft: rgba(255, 178, 107, .14); }
+  html[data-palette="spring"] { --bg: #1a1322; --card: #271c31; --line: #45334f; --accent: #ff8fb8; --accent-soft: rgba(255, 143, 184, .14); }
+  html[data-palette="space"] { --bg: #080c24; --card: #12173a; --line: #2b3170; --accent: #a493ff; --accent-soft: rgba(164, 147, 255, .15); }
   html[data-palette="aero"] { --bg: #0d2a3e; --card: #12344c; --line: #23506b; --accent: #5ccbff; --accent-soft: rgba(92, 203, 255, .14); }
 }
 
@@ -85,6 +97,34 @@ h3 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 18px 0 10px
 @media (prefers-color-scheme: dark) {
   .sw-aero { background: linear-gradient(180deg, #1a5578 0%, #0b2a40 40%, #12344c 40%); }
   .sw-aero .sw-tab { background: linear-gradient(180deg, #1f4f6e, #12344c); }
+}
+
+/* Новогодний, Miami city, Летний: на превью тот же рисунок, что на полосе вкладок */
+.sw-newyear { background: url("themes/newyear-garland.svg") left top / 70px 6px repeat-x, url("themes/newyear-snow.svg") right -40px top 0 / auto 22px no-repeat, linear-gradient(180deg, #f8fbff 0%, #d6e6f4 40%, #fff 40%); }
+.sw-newyear .sw-dot { background: linear-gradient(180deg, #ef5350, #b71c1c); box-shadow: 0 0 0 1.5px #f9c74f; }
+.sw-miami { background: url("themes/miami-city.svg") right -70px top 0 / auto 22px no-repeat, linear-gradient(180deg, #ffeaf3 0%, #ffc3a8 40%, #fff7fa 40%); }
+.sw-miami .sw-dot { background: linear-gradient(90deg, #ff4f9a, #ff9e40); }
+.sw-summer { background: url("themes/summer-sky.svg") right -60px top 0 / auto 22px no-repeat, linear-gradient(180deg, #8fd3f7 0%, #def4ff 40%, #fffdf6 40%); }
+.sw-summer .sw-dot { background: linear-gradient(180deg, #ffc23d, #f57c00); }
+.sw-autumn { background: url("themes/autumn-leaves.svg") right -50px top 0 / auto 22px no-repeat, linear-gradient(180deg, #fff4e0 0%, #ffd5a3 40%, #fffaf2 40%); }
+.sw-autumn .sw-dot { background: linear-gradient(180deg, #f08a3c, #b8441a); }
+.sw-spring { background: url("themes/spring-sakura.svg") right -50px top 0 / auto 22px no-repeat, linear-gradient(180deg, #fff3f7 0%, #e9f6e8 40%, #fffbfc 40%); }
+.sw-spring .sw-dot { background: linear-gradient(180deg, #f78fb3, #c93d70); }
+.sw-space { background: url("themes/space-planets.svg") right -55px top 0 / auto 22px no-repeat, linear-gradient(180deg, #f2f2ff 0%, #d6d4fb 40%, #fbfbff 40%); }
+.sw-space .sw-dot { background: linear-gradient(90deg, #7c4dff, #3f51b5); }
+@media (prefers-color-scheme: dark) {
+  .sw-newyear { background: url("themes/newyear-garland-dark.svg") left top / 70px 6px repeat-x, url("themes/newyear-snow-dark.svg") right -40px top 0 / auto 22px no-repeat, linear-gradient(180deg, #0a1628 0%, #173062 40%, #16283f 40%); }
+  .sw-newyear .sw-dot { background: linear-gradient(180deg, #ff6b6b, #c33131); box-shadow: 0 0 0 1.5px #ffd34d; }
+  .sw-miami { background: url("themes/miami-city-dark.svg") right -70px top 0 / auto 22px no-repeat, linear-gradient(180deg, #12052a 0%, #3a0f5c 40%, #241040 40%); }
+  .sw-miami .sw-dot { background: linear-gradient(90deg, #ff4fa3, #b14cff); box-shadow: 0 0 6px #ff4fa3; }
+  .sw-summer { background: url("themes/summer-sky-dark.svg") right -60px top 0 / auto 22px no-repeat, linear-gradient(180deg, #081a2a 0%, #15384f 40%, #172d3d 40%); }
+  .sw-summer .sw-dot { background: linear-gradient(180deg, #ffd27a, #f59f2a); }
+  .sw-autumn { background: url("themes/autumn-leaves-dark.svg") right -50px top 0 / auto 22px no-repeat, linear-gradient(180deg, #1a0f09 0%, #3a1f12 40%, #2e1b10 40%); }
+  .sw-autumn .sw-dot { background: linear-gradient(180deg, #ffb26b, #d9601f); }
+  .sw-spring { background: url("themes/spring-sakura-dark.svg") right -50px top 0 / auto 22px no-repeat, linear-gradient(180deg, #140e1c 0%, #2c1f38 40%, #271c31 40%); }
+  .sw-spring .sw-dot { background: linear-gradient(180deg, #ffb7d2, #f06292); }
+  .sw-space { background: url("themes/space-planets-dark.svg") right -55px top 0 / auto 22px no-repeat, linear-gradient(180deg, #050816 0%, #141a46 40%, #12173a 40%); }
+  .sw-space .sw-dot { background: linear-gradient(90deg, #7c4dff, #31a8ff); box-shadow: 0 0 6px #7c4dff; }
 }
 
 /* Прозрачность: полоска с «стеклом» поверх узора */

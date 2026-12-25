@@ -209,6 +209,24 @@ final class Store {
         prefs.edit().putBoolean("darkenSites", on).apply();
     }
 
+    /** Тёмные сайты: светлые страницы перекрашиваются в тёмные в любой теме и на любой версии Android. */
+    boolean darkPages() {
+        return prefs.getBoolean("darkPages", false);
+    }
+
+    void setDarkPages(boolean on) {
+        prefs.edit().putBoolean("darkPages", on).apply();
+    }
+
+    /** Сайты, которые не затемняются. */
+    java.util.Set<String> darkOff() {
+        return new java.util.HashSet<>(prefs.getStringSet("darkOff", new java.util.HashSet<>()));
+    }
+
+    void setDarkOff(java.util.Set<String> hosts) {
+        prefs.edit().putStringSet("darkOff", new java.util.HashSet<>(hosts)).apply();
+    }
+
     boolean adblock() {
         return prefs.getBoolean("adblock", true);
     }
@@ -258,6 +276,16 @@ final class Store {
 
     void setReader(int size, String font, String bg) {
         prefs.edit().putInt("readerSize", size).putString("readerFont", font).putString("readerBg", bg).apply();
+    }
+
+    // ───── Чтение вслух: скорость ─────
+
+    float speakRate() {
+        return prefs.getFloat("speakRate", 1f);
+    }
+
+    void setSpeakRate(float rate) {
+        prefs.edit().putFloat("speakRate", rate).apply();
     }
 
     boolean desktopMode() {

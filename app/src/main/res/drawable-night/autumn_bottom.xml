@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Осенний, ночной вариант: нижняя панель — сверху цветная полоска стиля -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape android:shape="rectangle"><gradient android:angle="270" android:startColor="#2E1B10" android:endColor="#24150D" /></shape></item>
+    <item android:gravity="top|fill_horizontal" android:height="3dp"><shape android:shape="rectangle"><gradient android:angle="0" android:startColor="#FFCC66" android:centerColor="#FF8A3D" android:endColor="#E0533C" /></shape></item>
+</layer-list>

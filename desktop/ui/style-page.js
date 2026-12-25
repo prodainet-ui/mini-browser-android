@@ -15,6 +15,12 @@ const SWATCH = {
   rose: [['#f2d6e1', '#fdf4f7', '#c2185b'], ['#22191d', '#34272d', '#f48fb1']],
   graphite: [['#d5d7da', '#f6f7f8', '#3c4043'], ['#1b1b1c', '#2d2e30', '#c4c7c5']],
   aero: [['#bfe5f8', '#eef9ff', '#1a8fd8'], ['#0d2a3e', '#12344c', '#5ccbff']],
+  newyear: [['#e3eef8', '#ffffff', '#c62828'], ['#0f2139', '#16283f', '#ff7a7a']],
+  miami: [['#ffd2e2', '#fff7fa', '#d81b78'], ['#220a44', '#241040', '#ff4fa3']],
+  summer: [['#b8e5fb', '#fffdf6', '#e8650a'], ['#0f2a40', '#172d3d', '#ffb74d']],
+  autumn: [['#ffe3bf', '#fffaf2', '#c4501a'], ['#2a170e', '#2e1b10', '#ffb26b']],
+  spring: [['#fde6ef', '#fffbfc', '#d1477a'], ['#21182c', '#271c31', '#ff8fb8']],
+  space: [['#e2e3ff', '#fbfbff', '#5b4cdb'], ['#0b1030', '#12173a', '#a493ff']],
 };
 
 const GLASS_HINTS = {
@@ -83,6 +89,12 @@ function render(s) {
       prev.append(el('span', 'sw-tab'), el('span', 'sw-field'), el('span', 'sw-dot'));
       b.append(prev, el('span', 'label', label));
     });
+  }
+
+  const ds = $('dark-sites');
+  ds.replaceChildren();
+  for (const [id, label, hint] of [['off', 'Как есть', 'Сайты в своих цветах'], ['on', 'Тёмные сайты', 'Светлые страницы становятся тёмными (Ctrl+Shift+D)']]) {
+    option(ds, id, s.darkSites, 'darkSites', b => b.append(el('span', 'label', label), el('span', 'hint', hint)));
   }
 
   const glassBlocked = !s.glassSupported || s.performance;

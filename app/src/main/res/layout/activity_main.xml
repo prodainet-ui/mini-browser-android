@@ -43,6 +43,15 @@
             android:visibility="gone" />
 
         <ImageButton
+            android:id="@+id/translateBtn"
+            android:layout_width="44dp"
+            android:layout_height="48dp"
+            android:background="@drawable/round_ripple"
+            android:contentDescription="Перевести на русский"
+            android:src="@drawable/ic_translate"
+            android:visibility="gone" />
+
+        <ImageButton
             android:id="@+id/splitBtn"
             android:layout_width="44dp"
             android:layout_height="48dp"

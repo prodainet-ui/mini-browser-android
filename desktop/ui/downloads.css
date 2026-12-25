@@ -1,0 +1,44 @@
+/* Менеджер загрузок (glass://downloads). Цвета и тема — из style-page.css. */
+.dl-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+.dl-head .lead { margin: 0; }
+.dl-tools { display: flex; gap: 8px; align-items: center; }
+.dl-tools input {
+  height: 32px; width: 190px; border-radius: 16px; border: 1px solid var(--line); padding: 0 12px;
+  background: var(--card); color: var(--text); font: inherit; outline: none;
+}
+.dl-tools input:focus { border-color: var(--accent); }
+.dl-btn {
+  height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid var(--line);
+  background: var(--card); color: var(--text); font: inherit; cursor: var(--gb-hand, pointer);
+}
+.dl-btn:hover { background: var(--hover); border-color: var(--accent); }
+.dl-list { padding: 4px 0; }
+.dl-list:empty { display: none; }
+.dl-day { font-size: 12px; font-weight: 600; color: var(--muted); padding: 12px 20px 4px; }
+.dl-item { display: flex; align-items: center; gap: 14px; padding: 10px 20px; border-top: 1px solid var(--line); }
+.dl-day + .dl-item { border-top: 0; }
+.dl-icon {
+  width: 38px; height: 38px; flex: none; border-radius: 10px; display: flex; align-items: center; justify-content: center;
+  background: var(--accent-soft); color: var(--accent); font-size: 10px; font-weight: 700; letter-spacing: .3px; text-transform: uppercase;
+}
+.dl-item.gone .dl-icon, .dl-item.failed .dl-icon { background: var(--hover); color: var(--muted); }
+.dl-main { flex: 1; min-width: 0; }
+.dl-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dl-name a { color: inherit; text-decoration: none; cursor: var(--gb-hand, pointer); }
+.dl-name a:hover { color: var(--accent); text-decoration: underline; }
+.dl-item.gone .dl-name, .dl-item.failed .dl-name { color: var(--muted); text-decoration: line-through; }
+.dl-sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+.dl-bar { height: 4px; border-radius: 2px; background: var(--line); margin-top: 7px; overflow: hidden; }
+.dl-bar > span { display: block; height: 100%; background: var(--accent); border-radius: 2px; transition: width .3s; }
+.dl-item.paused .dl-bar > span { opacity: .45; }
+.dl-bar.indef > span { width: 30% !important; animation: dl-move 1.2s ease-in-out infinite; }
+@keyframes dl-move { from { margin-left: -30%; } to { margin-left: 100%; } }
+.dl-actions { display: flex; gap: 6px; flex: none; }
+.dl-actions button {
+  height: 30px; padding: 0 12px; border-radius: 15px; border: 1px solid var(--line); background: transparent;
+  color: var(--text); font: inherit; font-size: 13px; cursor: var(--gb-hand, pointer);
+}
+.dl-actions button:hover { background: var(--hover); border-color: var(--accent); }
+.dl-actions button.main { background: var(--accent); border-color: var(--accent); color: var(--card); font-weight: 600; }
+.dl-actions button.x { width: 30px; padding: 0; font-size: 15px; color: var(--muted); }
+.dl-empty { color: var(--muted); text-align: center; padding: 40px 0; }

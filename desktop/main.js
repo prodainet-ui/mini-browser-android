@@ -1,7 +1,7 @@
 'use strict';
 
 const {
-  app, BaseWindow, WebContentsView, ipcMain, Menu, shell, clipboard,
+  app, BaseWindow, BrowserWindow, WebContentsView, ipcMain, Menu, shell, clipboard,
   session, nativeTheme, screen, dialog, net, Notification, nativeImage,
 } = require('electron');
 const path = require('path');
@@ -9,6 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const { pathToFileURL } = require('url');
 const cursors = require('./cursors');
+const qr = require('./qr');
 
 const APP_NAME = 'Glassbrowser';
 // Системное размытие Acrylic есть только в Windows 11 22H2 (сборка 22621) и новее.
@@ -20,6 +21,10 @@ const isStartUrl = u => typeof u === 'string' && u.split(/[?#]/)[0] === START_UR
 const STYLE_URL = pathToFileURL(path.join(__dirname, 'ui', 'style.html')).href;
 const STYLE_ADDRESS = 'glass://style';
 const isStyleUrl = u => typeof u === 'string' && u.split(/[?#]/)[0] === STYLE_URL;
+// Менеджер загрузок: список всех загрузок с паузой. В адресной строке — glass://downloads
+const DOWNLOADS_URL = pathToFileURL(path.join(__dirname, 'ui', 'downloads.html')).href;
+const DOWNLOADS_ADDRESS = 'glass://downloads';
+const isDownloadsUrl = u => typeof u === 'string' && u.split(/[?#]/)[0] === DOWNLOADS_URL;
 const SEARCH = 'https://www.google.com/search?q=';
 const CHROME_HEIGHT = 112;   // полоса вкладок 38 + адресная строка 44 + закладки 30
 const FIND_HEIGHT = 40;
@@ -113,6 +118,7 @@ function start() {
   nativeTheme.themeSource = ['light', 'dark'].includes(settings.theme) ? settings.theme : 'system';
   nativeTheme.on('updated', () => { applyThemeColors(); refreshReaders(); if (split) layout(); });
   history = readJson('history.json', []);
+  loadDownloads();
 
   const ws = readJson('window.json', {});
   const bounds = { width: ws.width || 1280, height: ws.height || 820 };
@@ -167,19 +173,35 @@ function setupOneSession(ses) {
   ses.on('will-download', (_e, item) => {
     const file = uniquePath(app.getPath('downloads'), item.getFilename() || 'download');
     item.setSavePath(file);
-    const d = { name: path.basename(file), path: file, state: 'progressing', received: 0, total: item.getTotalBytes(), item };
+    const d = {
+      id: nextDownloadId++, name: path.basename(file), path: file, state: 'progressing', received: 0, total: item.getTotalBytes(),
+      item, url: item.getURL(), time: Date.now(), paused: false, speed: 0, incognito: ses !== session.defaultSession,
+    };
+    let lastBytes = 0, lastTime = Date.now();
     downloads.unshift(d);
-    if (downloads.length > 30) downloads.pop();
+    if (downloads.length > MAX_DOWNLOADS) downloads.pop();
 
     item.on('updated', (_ev, state) => {
       d.state = state === 'interrupted' ? 'interrupted' : 'progressing';
+      d.paused = item.isPaused();
       d.received = item.getReceivedBytes();
       d.total = item.getTotalBytes();
+      const now = Date.now();
+      if (now - lastTime >= 900) {     // скорость за последнюю секунду, сглаженная
+        const v = ((d.received - lastBytes) * 1000) / (now - lastTime);
+        d.speed = d.paused ? 0 : Math.max(0, d.speed ? d.speed * 0.5 + v * 0.5 : v);
+        lastBytes = d.received;
+        lastTime = now;
+      }
       scheduleState();
     });
     item.once('done', (_ev, state) => {
       d.state = state;          // completed | cancelled | interrupted
       d.item = null;
+      d.paused = false;
+      d.speed = 0;
+      if (state === 'completed') d.received = d.total = d.total || d.received;
+      saveDownloads();
       sendState();
       if (state === 'completed' && win && !win.isFocused()) win.flashFrame(true);
     });
@@ -206,11 +228,17 @@ function restoreSession() {
     createTab(HOME);
     return;
   }
+  // Группы вкладок прошлого сеанса
+  for (const g of Array.isArray(saved.groups) ? saved.groups : []) {
+    if (!Number.isInteger(g?.id) || g.id <= 0) continue;
+    groups.set(g.id, { id: g.id, name: String(g.name || '').slice(0, 40), color: groupColor(g.color), collapsed: !!g.collapsed });
+    nextGroupId = Math.max(nextGroupId, g.id + 1);
+  }
   // Загружаем только активную вкладку, остальные — при первом открытии.
   const active = Math.min(Math.max(saved.active || 0, 0), list.length - 1);
-  const saved2url = u => (u === 'start' ? START_URL : u === 'style' ? STYLE_URL : u);
+  const saved2url = u => (u === 'start' ? START_URL : u === 'style' ? STYLE_URL : u === 'downloads' ? DOWNLOADS_URL : u);
   list.forEach((t, i) => createTab(saved2url(t.url),
-    { activate: false, lazy: i !== active, title: t.url === 'start' ? 'Новая вкладка' : t.url === 'style' ? 'Стиль' : t.title }));
+    { activate: false, lazy: i !== active, pinned: !!t.pinned, groupId: groups.has(t.group) ? t.group : 0, title: t.url === 'start' ? 'Новая вкладка' : t.url === 'style' ? 'Стиль' : t.title }));
   const sp = saved.split;
   if (sp && Number.isInteger(sp.a) && Number.isInteger(sp.b) && sp.a !== sp.b && tabs[sp.a] && tabs[sp.b])
     split = { a: tabs[sp.a].id, b: tabs[sp.b].id, ratio: splitRatio() };
@@ -222,14 +250,19 @@ function saveAll() {
   const saved = tabs.filter(t => !t.incognito)
     .map(t => {
       const u = t.pendingUrl || t.wc.getURL();
-      return { tab: t, url: isStartUrl(u) ? 'start' : isStyleUrl(u) ? 'style' : displayUrl(t), title: t.title };
+      return {
+        tab: t, url: isStartUrl(u) ? 'start' : isStyleUrl(u) ? 'style' : isDownloadsUrl(u) ? 'downloads' : displayUrl(t),
+        title: t.title, pinned: !!t.pinned, group: t.groupId || 0,
+      };
     })
     .filter(t => t.url);
   const savedIndex = id => saved.findIndex(e => e.tab.id === id);
   const sp = split && { a: savedIndex(split.a), b: savedIndex(split.b) };
+  const usedGroups = new Set(saved.map(e => e.group).filter(Boolean));
   writeJson('session.json', {
     active: Math.max(0, savedIndex(activeId)),
-    tabs: saved.map(({ url, title }) => ({ url, title })),
+    tabs: saved.map(({ url, title, pinned, group }) => ({ url, title, ...(pinned ? { pinned: true } : {}), ...(group ? { group } : {}) })),
+    groups: [...groups.values()].filter(g => usedGroups.has(g.id)),
     ...(sp && sp.a >= 0 && sp.b >= 0 ? { split: sp } : {}),
   });
   const b = win.getNormalBounds();
@@ -241,7 +274,13 @@ function saveAll() {
 // ───────────────────────────── Вкладки ─────────────────────────────
 
 function createTab(url, opts = {}) {
-  const { activate = true, lazy = false, title, index, incognito = false } = opts;
+  const { activate = true, lazy = false, title, incognito = false, pinned = false } = opts;
+  const groupId = !pinned && groups.has(opts.groupId) ? opts.groupId : 0;
+  let { index } = opts;
+  // Закреплённые вкладки всегда стоят слева, обычные — после них
+  const pins = pinnedCount();
+  if (pinned) index = index != null && index >= 0 && index <= pins ? index : pins;
+  else if (index != null && index < pins) index = pins;
   const view = new WebContentsView({
     webPreferences: {
       contextIsolation: true, sandbox: true, nodeIntegration: false, spellcheck: true,
@@ -255,11 +294,12 @@ function createTab(url, opts = {}) {
   const tab = {
     id: nextId++, view, wc: view.webContents,
     title: title || (incognito ? 'Инкогнито' : 'Новая вкладка'), favicon: null, loading: false, errorUrl: null, pendingUrl: null,
-    incognito,
+    incognito, pinned: !!pinned && !incognito, audible: false, groupId,
   };
   if (index != null && index >= 0 && index <= tabs.length) tabs.splice(index, 0, tab);
   else tabs.push(tab);
   win.contentView.addChildView(view);
+  if (groupId) normalizeOrder();
   wireTab(tab);
 
   if (url) {
@@ -278,12 +318,17 @@ function loadInTab(tab, url) {
 }
 
 function displayUrl(tab) {
-  if (tab.pendingUrl) return isStartUrl(tab.pendingUrl) ? '' : isStyleUrl(tab.pendingUrl) ? STYLE_ADDRESS : tab.pendingUrl;
+  if (tab.pendingUrl) {
+    return isStartUrl(tab.pendingUrl) ? '' : isStyleUrl(tab.pendingUrl) ? STYLE_ADDRESS
+      : isDownloadsUrl(tab.pendingUrl) ? DOWNLOADS_ADDRESS : tab.pendingUrl;
+  }
   if (tab.wc.isDestroyed()) return '';
   const u = tab.wc.getURL();
   if (isStartUrl(u)) return '';
   if (isStyleUrl(u)) return STYLE_ADDRESS;
+  if (isDownloadsUrl(u)) return DOWNLOADS_ADDRESS;
   if (tab.errorUrl && u.startsWith('data:')) return tab.errorUrl;
+  if (isTranslatedUrl(u)) return originalUrl(u);   // переведённая страница показывает свой настоящий адрес
   return u === 'about:blank' ? '' : u;
 }
 
@@ -295,6 +340,7 @@ function activateTab(id, focusPage = false) {
   if (prev) prev.lastActive = Date.now();
   tab.lastActive = Date.now();
   activeId = id;
+  if (tab.groupId && groups.get(tab.groupId)?.collapsed) groups.get(tab.groupId).collapsed = false;
   if (tab.pendingUrl) loadInTab(tab, tab.pendingUrl);
   const partner = splitPartner(id);
   if (partner) { partner.lastActive = Date.now(); if (partner.pendingUrl) loadInTab(partner, partner.pendingUrl); }
@@ -311,10 +357,11 @@ function closeTab(id) {
   const [tab] = tabs.splice(i, 1);
   const url = displayUrl(tab);
   if (url && !tab.incognito) {
-    closedTabs.push({ url, title: tab.title, index: i });
+    closedTabs.push({ url, title: tab.title, index: i, pinned: !!tab.pinned });
     if (closedTabs.length > 25) closedTabs.shift();
   }
   win.contentView.removeChildView(tab.view);
+  if (tab.groupId && !tabs.some(t => t.groupId === tab.groupId)) groups.delete(tab.groupId);
   blockedOnPage.delete(tab.wc.id);
   try { tab.wc.close(); } catch { /* уже закрыта */ }
   // Закрыта последняя вкладка инкогнито — стираем её cookie, кэш и данные сайтов
@@ -337,7 +384,7 @@ function newTabFocused() {
 
 function reopenClosedTab() {
   const c = closedTabs.pop();
-  if (c) createTab(c.url, { index: c.index, title: c.title });
+  if (c) createTab(c.url, { index: c.index, title: c.title, pinned: c.pinned });
 }
 
 function switchTab(delta) {
@@ -346,8 +393,173 @@ function switchTab(delta) {
   activateTab(tabs[(i + delta + tabs.length) % tabs.length].id, true);
 }
 
+// ───── Закреплённые вкладки: маленькие значки слева, не закрываются случайно ─────
+
+function pinnedCount() { return tabs.filter(t => t.pinned).length; }
+
+function setPinned(tab, on) {
+  if (!tab || tab.incognito || !!tab.pinned === !!on) return;
+  tabs.splice(tabs.indexOf(tab), 1);
+  const pins = pinnedCount();
+  tab.pinned = !!on;
+  if (on && tab.groupId) {                // закреплённая вкладка выходит из группы
+    const gid = tab.groupId;
+    tab.groupId = 0;
+    if (!tabs.some(t => t.groupId === gid)) groups.delete(gid);
+  }
+  tabs.splice(pins, 0, tab);           // закреплённая — в конец закреплённых, открепленная — сразу после них
+  layout();
+  sendState();
+  saveAll();
+}
+
+// Вкладка, которую нельзя закрыть случайно (Ctrl+W, средняя кнопка мыши, «Закрыть другие»)
+const closableByShortcut = tab => !!tab && !tab.pinned;
+
+// ───── Группы вкладок: вкладки одной группы стоят рядом под цветной подписью ─────
+
+const GROUP_COLORS = [
+  ['blue', 'Синий', '#1a73e8'], ['red', 'Красный', '#d93025'], ['yellow', 'Жёлтый', '#e8a600'],
+  ['green', 'Зелёный', '#188038'], ['pink', 'Розовый', '#d01884'], ['purple', 'Фиолетовый', '#9334e6'],
+  ['cyan', 'Бирюзовый', '#007b83'], ['orange', 'Оранжевый', '#fa7b17'], ['grey', 'Серый', '#5f6368'],
+];
+const groups = new Map();    // id → { id, name, color, collapsed }
+let nextGroupId = 1;
+const groupColor = c => (GROUP_COLORS.some(([id]) => id === c) ? c : 'blue');
+
+// Порядок: закреплённые, затем обычные; вкладки одной группы — подряд, с места первой из них
+function normalizeOrder() {
+  const pinned = tabs.filter(t => t.pinned);
+  const rest = [];
+  const placed = new Set();
+  for (const t of tabs) {
+    if (t.pinned) continue;
+    if (!t.groupId) { rest.push(t); continue; }
+    if (placed.has(t.groupId)) continue;
+    placed.add(t.groupId);
+    rest.push(...tabs.filter(x => !x.pinned && x.groupId === t.groupId));
+  }
+  tabs.splice(0, tabs.length, ...pinned, ...rest);
+}
+
+function addToNewGroup(tab) {
+  if (!tab || tab.incognito) return;
+  if (tab.pinned) setPinned(tab, false);
+  const used = new Set([...groups.values()].map(g => g.color));
+  const color = (GROUP_COLORS.find(([id]) => !used.has(id)) || GROUP_COLORS[groups.size % GROUP_COLORS.length])[0];
+  const g = { id: nextGroupId++, name: '', color, collapsed: false };
+  groups.set(g.id, g);
+  const old = tab.groupId;
+  tab.groupId = g.id;
+  if (old && !tabs.some(t => t.groupId === old)) groups.delete(old);
+  normalizeOrder();
+  layout();
+  sendState();
+  chromeSend('rename-group', g.id);     // сразу предлагаем дать группе имя
+}
+
+function addToGroup(tab, gid) {
+  if (!tab || tab.incognito || !groups.has(gid)) return;
+  if (tab.pinned) setPinned(tab, false);
+  const old = tab.groupId;
+  tab.groupId = gid;
+  if (old && old !== gid && !tabs.some(t => t.groupId === old)) groups.delete(old);
+  // ставим в конец своей группы
+  tabs.splice(tabs.indexOf(tab), 1);
+  let last = -1;
+  tabs.forEach((t, i) => { if (t.groupId === gid) last = i; });
+  tabs.splice(last >= 0 ? last + 1 : tabs.length, 0, tab);
+  normalizeOrder();
+  layout();
+  sendState();
+}
+
+function leaveGroup(tab) {
+  if (!tab || !tab.groupId) return;
+  const gid = tab.groupId;
+  // вкладка встаёт сразу за группой
+  tabs.splice(tabs.indexOf(tab), 1);
+  let last = -1;
+  tabs.forEach((t, i) => { if (t.groupId === gid) last = i; });
+  tab.groupId = 0;
+  tabs.splice(last >= 0 ? last + 1 : tabs.length, 0, tab);
+  if (!tabs.some(t => t.groupId === gid)) groups.delete(gid);
+  normalizeOrder();
+  layout();
+  sendState();
+}
+
+function ungroup(gid) {
+  for (const t of tabs) if (t.groupId === gid) t.groupId = 0;
+  groups.delete(gid);
+  sendState();
+}
+
+function closeGroup(gid) {
+  tabs.filter(t => t.groupId === gid).forEach(t => closeTab(t.id));
+  groups.delete(gid);
+  sendState();
+}
+
+function toggleGroupCollapsed(gid) {
+  const g = groups.get(gid);
+  if (!g) return;
+  g.collapsed = !g.collapsed;
+  // Свернули группу с текущей вкладкой — переходим на ближайшую вкладку вне группы
+  const t = activeTab();
+  if (g.collapsed && t && t.groupId === gid) {
+    const i = tabs.indexOf(t);
+    const outside = [...tabs.slice(i + 1), ...tabs.slice(0, i).reverse()].find(x => x.groupId !== gid);
+    if (outside) activateTab(outside.id);
+  }
+  sendState();
+}
+
+function groupMenu(gid, x, y) {
+  const g = groups.get(gid);
+  if (!g) return;
+  const first = tabs.findIndex(t => t.groupId === gid);
+  const count = tabs.filter(t => t.groupId === gid).length;
+  popup([
+    { label: g.collapsed ? 'Развернуть группу' : 'Свернуть группу', click: () => toggleGroupCollapsed(gid) },
+    { label: 'Переименовать…', click: () => chromeSend('rename-group', gid) },
+    { label: 'Цвет', submenu: GROUP_COLORS.map(([id, label]) => ({
+      label, type: 'radio', checked: g.color === id, click: () => { g.color = id; sendState(); },
+    })) },
+    { type: 'separator' },
+    { label: 'Новая вкладка в группе', click: () => {
+      let last = first;
+      tabs.forEach((t, i) => { if (t.groupId === gid) last = i; });
+      g.collapsed = false;
+      createTab(HOME, { index: last + 1, groupId: gid });
+      focusAddress();
+    } },
+    { label: 'Разгруппировать', click: () => ungroup(gid) },
+    { label: `Закрыть группу (вкладок: ${count})`, click: () => closeGroup(gid) },
+  ], x, y);
+}
+
+// ───── Звук вкладки ─────
+
+function toggleMute(tab = activeTab()) {
+  if (!tab || tab.wc.isDestroyed()) return;
+  tab.wc.setAudioMuted(!tab.wc.isAudioMuted());
+  sendState();
+}
+
+function refreshAudible(tab) {
+  if (tab.wc.isDestroyed()) return;
+  const now = tab.wc.isCurrentlyAudible();
+  if (now !== tab.audible) { tab.audible = now; sendState(); }
+}
+
 function wireTab(tab) {
   const { wc } = tab;
+
+  // Звук: значок динамика на вкладке, пока страница играет звук или звук выключен
+  wc.on('audio-state-changed', e => { tab.audible = typeof e?.audible === 'boolean' ? e.audible : wc.isCurrentlyAudible(); sendState(); });
+  wc.on('media-started-playing', () => setTimeout(() => refreshAudible(tab), 300));
+  wc.on('media-paused', () => setTimeout(() => refreshAudible(tab), 300));
 
   wc.on('page-title-updated', (_e, title) => {
     if (tab.pendingUrl) return; // выгруженная вкладка сохраняет прежнее название
@@ -361,20 +573,29 @@ function wireTab(tab) {
   wc.on('did-start-loading', () => { tab.loading = true; sendState(); });
   wc.on('dom-ready', () => {
     applyCursor(wc);
+    applyDark(tab);
     if (settings.cookieReject === false || !/^https?:/i.test(wc.getURL())) return;
     wc.executeJavaScriptInIsolatedWorld(1001, [{ code: COOKIE_SCRIPT }]).catch(() => {});
   });
-  wc.on('did-stop-loading', () => { tab.loading = false; sendState(); checkReaderable(tab); });
+  wc.on('did-stop-loading', () => { tab.loading = false; sendState(); checkReaderable(tab); checkPageLanguage(tab); applyDark(tab, true); });
+  // Уходим на другую страницу — чтение вслух прежней страницы останавливается
+  wc.on('did-start-navigation', (details, ...rest) => {
+    const inPage = typeof details === 'object' && details ? details.isSameDocument : rest[1];
+    const mainFrame = typeof details === 'object' && details ? details.isMainFrame : rest[2];
+    if (mainFrame && !inPage && tab.speaking) stopSpeak(tab);
+  });
   wc.on('did-navigate', (_e, url) => {
     if (tab.pendingUrl) return;
     tab.reader = false;        // новая страница открывается в обычном виде
     tab.readerable = false;
+    tab.speaking = false;
+    tab.pageLang = '';
     tab.lastPageUrl = url;
     if (!url.startsWith('data:')) {
       tab.errorUrl = null;
       tab.favicon = null;
       blockedOnPage.delete(wc.id);
-      if (!tab.incognito) addHistory(url, wc.getTitle());
+      if (!tab.incognito) addHistory(isTranslatedUrl(url) ? originalUrl(url) : url, wc.getTitle());
     }
     sendState();
   });
@@ -384,6 +605,7 @@ function wireTab(tab) {
     const page = u => String(u || '').split('#')[0];
     if (page(url) !== page(tab.lastPageUrl)) {
       if (tab.reader) closeReader(tab);
+      if (tab.speaking) stopSpeak(tab);
       tab.readerable = false;
       setTimeout(() => checkReaderable(tab), 1200);
     }
@@ -392,7 +614,9 @@ function wireTab(tab) {
   });
   wc.on('console-message', (e, _level, message) => {
     const text = typeof e?.message === 'string' ? e.message : message;
-    if (typeof text === 'string' && text.startsWith(READER_MSG)) onReaderMessage(tab, text);
+    if (typeof text !== 'string') return;
+    if (text.startsWith(READER_MSG)) onReaderMessage(tab, text);
+    else if (text.startsWith(SPEAK_MSG)) onSpeakMessage(tab, text);
   });
   wc.on('did-fail-load', (_e, code, desc, url, isMainFrame) => {
     if (!isMainFrame || code === -3) return; // -3 — загрузка прервана (это не ошибка)
@@ -411,7 +635,7 @@ function wireTab(tab) {
         },
       };
     }
-    createTab(url, { activate: disposition !== 'background-tab', index: tabs.indexOf(tab) + 1 });
+    createTab(url, { activate: disposition !== 'background-tab', index: tabs.indexOf(tab) + 1, groupId: tab.groupId });
     return { action: 'deny' };
   });
 
@@ -495,6 +719,8 @@ const PALETTES = [
   ['default', 'Стандартная'], ['emerald', 'Изумруд'], ['ocean', 'Океан'],
   ['sunset', 'Закат'], ['rose', 'Роза'], ['graphite', 'Графит'],
   ['aero', 'Frutiger Aero'],
+  ['newyear', 'Новогодний'], ['miami', 'Miami city'], ['summer', 'Летний'],
+  ['autumn', 'Осенний'], ['spring', 'Весенний'], ['space', 'Космос'],
 ];
 const palette = () => (PALETTES.some(([id]) => id === settings.palette) ? settings.palette : 'default');
 
@@ -503,6 +729,7 @@ function setPalette(id) {
   writeJson('settings.json', settings);
   chromeSend('palette', palette());
   refreshReaders();
+  notifyDownloadsPages();
   if (split) layout();
 }
 
@@ -598,6 +825,7 @@ function styleState() {
     glassAlphas: GLASS_ALPHAS,
     cursor: cursorChoice(),
     cursors: cursors.list(),
+    darkSites: darkSitesOn() ? 'on' : 'off',
   };
 }
 
@@ -619,7 +847,7 @@ function applyCursor(wc) {
   cursorKeys.delete(wc);
   if (old) wc.removeInsertedCSS(old).catch(() => {});
   // Панель браузера и его собственные страницы получают упрощённые правила (см. cursors.js)
-  const own = wc === chrome?.webContents || isStartUrl(wc.getURL()) || isStyleUrl(wc.getURL());
+  const own = wc === chrome?.webContents || isStartUrl(wc.getURL()) || isStyleUrl(wc.getURL()) || isDownloadsUrl(wc.getURL());
   const css = cursors.css(cursorChoice(), { ui: own });
   if (!css) return;
   wc.insertCSS(css, { cssOrigin: 'user' })
@@ -646,6 +874,7 @@ ipcMain.handle('style:set', (e, key, value) => {
   else if (key === 'glass' && GLASS_SUPPORTED && !settings.performance && (value === 'none' || known(MATERIALS))) setMaterial(value);
   else if (key === 'glassAlpha' && known(GLASS_ALPHAS) && glassOn()) setGlassAlpha(value);
   else if (key === 'cursor' && (value === 'system' || cursors.ids().includes(value))) setCursor(value);
+  else if (key === 'darkSites' && ['on', 'off'].includes(value) && (value === 'on') !== darkSitesOn()) { toggleDarkSites(); return styleState(); }
   notifyStylePages();
   return styleState();
 });
@@ -925,13 +1154,23 @@ function sendState() {
   const received = active.reduce((s, d) => s + (d.received || 0), 0);
 
   notifySplitPickers();
+  notifyDownloadsPages();
   chromeSend('state', {
-    tabs: tabs.map(x => ({ id: x.id, title: x.title, favicon: x.favicon, loading: x.loading && !x.pendingUrl, incognito: !!x.incognito, split: !!splitPartner(x.id) })),
+    tabs: tabs.map(x => ({
+      id: x.id, title: x.title, favicon: x.favicon, loading: x.loading && !x.pendingUrl, incognito: !!x.incognito, split: !!splitPartner(x.id),
+      pinned: !!x.pinned, audible: !!x.audible, muted: !x.wc.isDestroyed() && x.wc.isAudioMuted(), group: x.groupId || 0,
+    })),
+    groups: [...groups.values()].map(g => ({ ...g, hex: (GROUP_COLORS.find(([id]) => id === g.color) || GROUP_COLORS[0])[2] })),
     split: splitShown(),
     incognito: !!t?.incognito,
     shield: shieldState(t),
     reader: !!t?.reader,
     readerable: !!t && !t.pendingUrl && (!!t.readerable || !!t.reader),
+    speakable: !!t && !t.pendingUrl && isWebPage(displayUrl(t)),
+    speaking: !!t?.speaking,
+    translated: !!t && !t.pendingUrl && isTranslatedUrl(t.wc.getURL()),
+    translatable: !!t && canTranslate(t) && (isTranslatedUrl(t.wc.getURL()) || foreignLang(t.pageLang)),
+    muted: !!t && !t.wc.isDestroyed() && t.wc.isAudioMuted(),
     activeId,
     url,
     secure: url.startsWith('https://'),
@@ -960,6 +1199,7 @@ function toUrl(input) {
   const text = String(input || '').trim();
   if (!text) return null;
   if (/^glass:\/\/style\/?$/i.test(text)) return STYLE_URL;
+  if (/^glass:\/\/downloads\/?$/i.test(text)) return DOWNLOADS_URL;
   if (/^(https?|file|about|data):/i.test(text)) return text;
   if (/^[a-z]:[\\/]/i.test(text)) return 'file:///' + text.replace(/\\/g, '/');
 
@@ -1069,12 +1309,16 @@ function historyItems() {
 
 function downloadItems() {
   const fmt = n => (n > 1048576 ? `${(n / 1048576).toFixed(1)} МБ` : `${Math.max(1, Math.round(n / 1024))} КБ`);
-  const items = downloads.map(d => {
+  const items = downloads.slice(0, 15).map(d => {
     let status = 'загружено';
     let submenu;
     if (d.state === 'progressing') {
       status = d.total ? `${Math.round((d.received / d.total) * 100)}% из ${fmt(d.total)}` : `${fmt(d.received)}…`;
-      submenu = [{ label: 'Отменить загрузку', click: () => d.item?.cancel() }];
+      submenu = [
+        d.paused ? { label: 'Продолжить', click: () => downloadAction(d.id, 'resume') } : { label: 'Пауза', click: () => downloadAction(d.id, 'pause') },
+        { label: 'Отменить загрузку', click: () => d.item?.cancel() },
+      ];
+      if (d.paused) status = `пауза, ${status}`;
     } else if (d.state === 'completed') {
       submenu = [
         { label: 'Открыть', click: () => shell.openPath(d.path) },
@@ -1087,9 +1331,103 @@ function downloadItems() {
     return { label: escMenu(`${shorten(d.name, 50)} — ${status}`), submenu };
   });
   if (!items.length) items.push({ label: 'Загрузок пока нет', enabled: false });
+  items.unshift({ label: 'Менеджер загрузок', accelerator: 'Ctrl+J', click: openDownloadsPage }, { type: 'separator' });
   items.push({ type: 'separator' }, { label: 'Открыть папку «Загрузки»', click: () => shell.openPath(app.getPath('downloads')) });
   return items;
 }
+
+// ───────────────────────────── Менеджер загрузок ─────────────────────────────
+// Все загрузки на одной странице (glass://downloads): прогресс, скорость, пауза и продолжение,
+// отмена, повтор, открыть файл или папку. Готовые загрузки помнятся после перезапуска.
+
+const MAX_DOWNLOADS = 200;
+let nextDownloadId = 1;
+
+function loadDownloads() {
+  const list = readJson('downloads.json', []);
+  for (const d of Array.isArray(list) ? list : []) {
+    if (!d || typeof d.path !== 'string' || typeof d.name !== 'string') continue;
+    downloads.push({
+      id: nextDownloadId++, name: d.name, path: d.path, url: typeof d.url === 'string' ? d.url : '',
+      state: ['completed', 'cancelled'].includes(d.state) ? d.state : 'interrupted',
+      received: Number(d.received) || 0, total: Number(d.total) || 0, time: Number(d.time) || 0, item: null,
+    });
+    if (downloads.length >= MAX_DOWNLOADS) break;
+  }
+}
+
+function saveDownloads() {
+  saveLater('downloads.json', downloads
+    .filter(d => d.state !== 'progressing' && !d.incognito)
+    .map(({ name, path: p, url, state, received, total, time }) => ({ name, path: p, url, state, received, total, time })));
+}
+
+function openDownloadsPage() {
+  const open = tabs.find(t => isDownloadsUrl(t.pendingUrl || (t.wc.isDestroyed() ? '' : t.wc.getURL())));
+  if (open) activateTab(open.id);
+  else createTab(DOWNLOADS_URL, { title: 'Загрузки', index: tabs.findIndex(t => t.id === activeId) + 1 });
+}
+
+function downloadsState() {
+  return { palette: palette(), items: downloadItemsState() };
+}
+
+function downloadItemsState() {
+  return downloads.map(d => ({
+    id: d.id, name: d.name, url: d.url || '', state: d.state, paused: !!d.paused, received: d.received || 0,
+    total: d.total || 0, speed: Math.round(d.speed || 0), time: d.time || 0, canResume: !!d.item?.canResume(),
+    exists: d.state === 'completed' ? fs.existsSync(d.path) : false, incognito: !!d.incognito,
+  }));
+}
+
+let downloadsTimer = null;
+function notifyDownloadsPages() {
+  if (downloadsTimer) return;
+  downloadsTimer = setTimeout(() => {
+    downloadsTimer = null;
+    const pages = tabs.filter(t => !t.pendingUrl && !t.wc.isDestroyed() && isDownloadsUrl(t.wc.getURL()));
+    if (!pages.length) return;
+    const st = downloadsState();
+    pages.forEach(t => t.wc.send('downloads:changed', st));
+  }, 250);
+}
+
+function downloadAction(id, action) {
+  const d = downloads.find(x => x.id === id);
+  if (!d) return false;
+  switch (action) {
+    case 'pause': if (d.item && !d.item.isPaused()) { d.item.pause(); d.paused = true; d.speed = 0; } break;
+    case 'resume': if (d.item && d.item.canResume()) { d.item.resume(); d.paused = false; } break;
+    case 'cancel': d.item?.cancel(); break;
+    case 'open': if (d.state === 'completed') shell.openPath(d.path); break;
+    case 'show': if (fs.existsSync(d.path)) shell.showItemInFolder(d.path); else shell.openPath(path.dirname(d.path)); break;
+    case 'retry': {
+      if (!/^https?:/i.test(d.url || '')) return false;
+      const ses = d.incognito ? incognitoSession() : session.defaultSession;
+      downloads.splice(downloads.indexOf(d), 1);
+      ses.downloadURL(d.url);
+      break;
+    }
+    case 'remove': if (d.state !== 'progressing') downloads.splice(downloads.indexOf(d), 1); break;
+    case 'copy-link': if (d.url) clipboard.writeText(d.url); break;
+    default: return false;
+  }
+  saveDownloads();
+  sendState();
+  return true;
+}
+
+const fromDownloadsPage = e => { try { return isDownloadsUrl(e.senderFrame?.url); } catch { return false; } };
+ipcMain.handle('downloads:get', e => (fromDownloadsPage(e) ? downloadsState() : null));
+ipcMain.handle('downloads:act', (e, id, action) => (fromDownloadsPage(e) ? downloadAction(Number(id), String(action)) : false));
+ipcMain.handle('downloads:clear', e => {
+  if (!fromDownloadsPage(e)) return false;
+  for (let i = downloads.length - 1; i >= 0; i--) if (downloads[i].state !== 'progressing') downloads.splice(i, 1);
+  saveDownloads();
+  sendState();
+  return true;
+});
+ipcMain.handle('downloads:folder', e => { if (fromDownloadsPage(e)) shell.openPath(app.getPath('downloads')); return true; });
 
 // ───────────────────────────── Меню ─────────────────────────────
 
@@ -1125,10 +1463,28 @@ function mainMenuTemplate() {
       ],
     },
     { label: 'Найти на странице…', accelerator: 'Ctrl+F', click: openFind },
+    {
+      label: 'Перевести на русский', type: 'checkbox', accelerator: 'Ctrl+Shift+Y',
+      checked: !!activeTab() && isTranslatedUrl(activeTab().wc.getURL()), enabled: canTranslate(activeTab()), click: () => toggleTranslate(),
+    },
+    { label: 'QR-код страницы', enabled: !!activeTab() && isWebPage(displayUrl(activeTab())), click: () => showQr(activeTab()) },
+    { label: 'Тёмные сайты', type: 'checkbox', accelerator: 'Ctrl+Shift+D', checked: darkSitesOn(), click: toggleDarkSites },
+    ...(darkSitesOn() && activeTab() && isWebPage(activeTab().wc.getURL()) ? [{
+      label: `Затемнять ${hostOf(activeTab().wc.getURL())}`, type: 'checkbox',
+      checked: !darkSkipped(hostOf(activeTab().wc.getURL())), click: () => toggleDarkForSite(hostOf(activeTab().wc.getURL())),
+    }] : []),
+    {
+      label: 'Выключить звук вкладки', type: 'checkbox', checked: !!activeTab() && !activeTab().wc.isDestroyed() && activeTab().wc.isAudioMuted(),
+      enabled: !!activeTab(), click: () => toggleMute(),
+    },
     { label: 'Параллельный просмотр', type: 'checkbox', accelerator: 'Ctrl+Shift+S', checked: splitShown(), enabled: !!activeTab(), click: toggleSplit },
     {
       label: 'Режим чтения', type: 'checkbox', accelerator: 'F9', checked: !!activeTab()?.reader,
       enabled: !!activeTab() && isWebPage(displayUrl(activeTab())), click: () => toggleReader(),
+    },
+    {
+      label: 'Читать вслух', type: 'checkbox', accelerator: 'Ctrl+Shift+U', checked: !!activeTab()?.speaking,
+      enabled: !!activeTab() && isWebPage(displayUrl(activeTab())), click: () => toggleSpeak(),
     },
     { label: 'Снимок страницы', submenu: screenshotMenuItems() },
     { label: 'Печать…', accelerator: 'Ctrl+P', click: () => activeTab()?.wc.print() },
@@ -1191,6 +1547,8 @@ const READER_ACCENTS = {
   default: ['#1a73e8', '#8ab4f8'], emerald: ['#188038', '#81c995'], ocean: ['#00838f', '#78d9ec'],
   sunset: ['#c5511a', '#fcad70'], rose: ['#c2185b', '#f48fb1'], graphite: ['#3c4043', '#c4c7c5'],
   aero: ['#1a8fd8', '#5ccbff'],
+  newyear: ['#c62828', '#ff7a7a'], miami: ['#d81b78', '#ff4fa3'], summer: ['#e8650a', '#ffb74d'],
+  autumn: ['#c4501a', '#ffb26b'], spring: ['#d1477a', '#ff8fb8'], space: ['#5b4cdb', '#a493ff'],
 };
 
 const readerSource = name => { try { return fs.readFileSync(path.join(__dirname, 'reader', name), 'utf8'); } catch { return ''; } };
@@ -1212,9 +1570,9 @@ function readerOptions() {
   return { ...readerPrefs(), dark: nativeTheme.shouldUseDarkColors, accent, accentDark, mobile: false };
 }
 
-const runInReader = (tab, code) => (tab.wc.isDestroyed()
+const runInReader = (tab, code, userGesture = false) => (tab.wc.isDestroyed()
   ? Promise.resolve(null)
-  : tab.wc.executeJavaScriptInIsolatedWorld(READER_WORLD, [{ code }]).catch(() => null));
+  : tab.wc.executeJavaScriptInIsolatedWorld(READER_WORLD, [{ code }], userGesture).catch(() => null));
 
 // Похожа ли страница на статью — тогда в адресной строке появляется кнопка режима чтения
 async function checkReaderable(tab) {
@@ -1310,8 +1668,9 @@ async function takeScreenshot(fullPage = false, tab = activeTab()) {
     } catch { /* буфер обмена недоступен */ }
 
     const size = fs.statSync(file).size;
-    downloads.unshift({ name: path.basename(file), path: file, state: 'completed', received: size, total: size, item: null });
-    if (downloads.length > 30) downloads.pop();
+    downloads.unshift({ id: nextDownloadId++, name: path.basename(file), path: file, state: 'completed', received: size, total: size, item: null, time: Date.now() });
+    if (downloads.length > MAX_DOWNLOADS) downloads.pop();
+    saveDownloads();
     chromeSend('download-started');
     chromeSend('shot-done', { cut, copied });
     sendState();
@@ -1337,6 +1696,8 @@ function screenshotMenuItems() {
 function refreshReaders() {
   const code = `window.__glassReader && window.__glassReader.apply(${JSON.stringify(readerOptions())})`;
   for (const t of tabs) if (t.reader) runInReader(t, code);
+  const speak = `window.__glassSpeak && window.__glassSpeak.apply(${JSON.stringify(speakOptions())})`;
+  for (const t of tabs) if (t.speaking) runInReader(t, speak);
 }
 
 // Кнопки на панели режима чтения (размер, шрифт, фон, «закрыть») сообщают о себе через консоль
@@ -1346,6 +1707,7 @@ function onReaderMessage(tab, text) {
   try { msg = JSON.parse(text.slice(READER_MSG.length)); } catch { return; }
   if (!msg || typeof msg !== 'object') return;
   if (msg.type === 'close') { tab.reader = false; sendState(); return; }
+  if (msg.type === 'speak') { if (tab.speaking) toggleSpeakPause(tab); else startSpeak(tab); return; }
   if (msg.type !== 'prefs') return;
   const cur = readerPrefs();
   settings.reader = {
@@ -1359,11 +1721,216 @@ function onReaderMessage(tab, text) {
   for (const t of tabs) if (t.reader && t !== tab) runInReader(t, code);
 }
 
+// ───────────────────────────── Чтение вслух ─────────────────────────────
+// Голосом, установленным в Windows (speechSynthesis), в том же «мире» скриптов, что и режим чтения.
+// Текст, подсветка абзаца и панель с паузой и скоростью — reader/speak.js (тот же файл, что для Android).
+// В режиме чтения читается статья, иначе — основной текст страницы.
+
+const SPEAK_MSG = '__glassspeak__';
+const SPEAK_RATES = [0.75, 1, 1.25, 1.5, 1.75, 2];
+const SPEAK_SRC = readerSource('speak.js');
+
+const speakRate = () => (SPEAK_RATES.includes(settings.speakRate) ? settings.speakRate : 1);
+
+function speakOptions() {
+  const [accent, accentDark] = READER_ACCENTS[palette()] || READER_ACCENTS.default;
+  return { engine: 'web', rate: speakRate(), dark: nativeTheme.shouldUseDarkColors, accent, accentDark, mobile: false };
+}
+
+async function startSpeak(tab = activeTab()) {
+  if (!tab || tab.pendingUrl || tab.wc.isDestroyed() || !isWebPage(tab.wc.getURL()) || !SPEAK_SRC) return;
+  // Голос можно включить только «по нажатию» — для страницы это нажатие пользователя
+  const code = `(function(){${SPEAK_SRC}\n;return window.__glassSpeak.start(${JSON.stringify(speakOptions())});})()`;
+  const res = await runInReader(tab, code, true);
+  tab.speaking = !!(res && res.ok);
+  if (tab.id === activeId) sendState();
+}
+
+function stopSpeak(tab) {
+  if (!tab) return;
+  tab.speaking = false;
+  runInReader(tab, 'window.__glassSpeak ? window.__glassSpeak.stop() : false');
+  if (tab.id === activeId) sendState();
+}
+
+function toggleSpeakPause(tab) {
+  runInReader(tab, 'window.__glassSpeak ? window.__glassSpeak.toggle() : false', true);
+}
+
+function toggleSpeak(tab = activeTab()) {
+  if (!tab) return;
+  if (tab.speaking) stopSpeak(tab);
+  else startSpeak(tab);
+}
+
+// Панель чтения вслух сообщает о себе через консоль: пауза, остановка, выбранная скорость
+function onSpeakMessage(tab, text) {
+  let msg;
+  try { msg = JSON.parse(text.slice(SPEAK_MSG.length)); } catch { return; }
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'state') {
+    const on = msg.state === 'playing' || msg.state === 'paused';
+    if (tab.speaking !== on) { tab.speaking = on; if (tab.id === activeId) sendState(); }
+  } else if (msg.type === 'rate' && SPEAK_RATES.includes(msg.rate)) {
+    settings.speakRate = msg.rate;
+    saveLater('settings.json', settings);
+  }
+}
+
 // ───────────────────────────── Блокировка рекламы ─────────────────────────────
 // Списки EasyList, EasyPrivacy и «раздражители» (в том числе баннеры cookie) от Ghostery.
 // Скачиваются при первом запуске, хранятся на диске и обновляются раз в неделю.
 
 let blocker = null;
+// ───────────────────────────── Тёмные сайты ─────────────────────────────
+// Светлые страницы становятся тёмными (уже тёмные не трогаем). Можно выключить для отдельного сайта.
+
+const DARK_SRC = readerSource('dark-sites.js');
+const darkSitesOn = () => !!settings.darkSites;
+const darkSkipped = host => (settings.darkSitesOff || []).includes(host);
+
+function applyDark(tab, recheck = false) {
+  if (!tab || tab.wc.isDestroyed() || !isWebPage(tab.wc.getURL())) return;
+  const on = darkSitesOn() && !darkSkipped(hostOf(tab.wc.getURL()));
+  if (!on && !tab.darkApplied) return;
+  tab.wc.executeJavaScriptInIsolatedWorld(1004, [{ code: `${DARK_SRC}\n;window.__gbDark(${on}, ${recheck});` }])
+    .then(r => { tab.darkApplied = r === 'on'; })
+    .catch(() => {});
+}
+
+function toggleDarkSites() {
+  settings.darkSites = !darkSitesOn();
+  tabs.forEach(t => applyDark(t));
+  notifyStylePages();
+  saveAll();
+}
+
+function toggleDarkForSite(host) {
+  if (!host) return;
+  const list = new Set(settings.darkSitesOff || []);
+  if (list.has(host)) list.delete(host); else list.add(host);
+  settings.darkSitesOff = [...list];
+  tabs.filter(t => hostOf(t.wc.isDestroyed() ? '' : t.wc.getURL()) === host).forEach(t => applyDark(t));
+  saveAll();
+}
+
+// ───────────────────────────── Перевод страницы ─────────────────────────────
+// Бесплатно и без ключей: страница открывается через веб-переводчик Google
+// (translate.google.com → адрес вида сайт.translate.goog). Ссылки на переведённой
+// странице тоже ведут на перевод. Страницы, где нужен вход в аккаунт, так не переводятся:
+// переводчик открывает их без ваших cookie.
+
+const TRANSLATE_SUFFIX = '.translate.goog';
+
+function isTranslatedUrl(u) {
+  try { return new URL(u).hostname.endsWith(TRANSLATE_SUFFIX); } catch { return false; }
+}
+
+// сайт-ru.translate.goog → сайт.ru: в имени точки стали «-», а настоящие дефисы — «--»
+function originalUrl(u) {
+  try {
+    const url = new URL(u);
+    if (!url.hostname.endsWith(TRANSLATE_SUFFIX)) return u;
+    const host = url.hostname.slice(0, -TRANSLATE_SUFFIX.length)
+      .replace(/--/g, '\u0000').replace(/-/g, '.').replace(/\u0000/g, '-');
+    const scheme = url.searchParams.get('_x_tr_sch') || 'https';
+    for (const k of [...url.searchParams.keys()]) if (k.startsWith('_x_tr_')) url.searchParams.delete(k);
+    const q = url.searchParams.toString();
+    return `${scheme}://${host}${url.port ? ':' + url.port : ''}${url.pathname}${q ? '?' + q : ''}${url.hash}`;
+  } catch { return u; }
+}
+
+const translateUrl = u => `https://translate.google.com/translate?sl=auto&tl=ru&hl=ru&u=${encodeURIComponent(u)}`;
+
+function canTranslate(tab) {
+  if (!tab || tab.pendingUrl || tab.wc.isDestroyed()) return false;
+  const u = tab.wc.getURL();
+  if (isTranslatedUrl(u)) return true;
+  // Сайты на своих адресах (localhost, сеть дома) переводчик открыть не сможет
+  return isWebPage(u) && !/^https?:\/\/(localhost|127\.|10\.|192\.168\.|\[)/i.test(u);
+}
+
+function toggleTranslate(tab = activeTab()) {
+  if (!canTranslate(tab)) return;
+  const u = tab.wc.getURL();
+  if (tab.reader) closeReader(tab);
+  loadInTab(tab, isTranslatedUrl(u) ? originalUrl(u) : translateUrl(u));
+}
+
+// Язык страницы — чтобы показать кнопку перевода только у нерусских страниц
+async function checkPageLanguage(tab) {
+  tab.pageLang = '';
+  if (tab.wc.isDestroyed() || !isWebPage(tab.wc.getURL()) || isTranslatedUrl(tab.wc.getURL())) { sendState(); return; }
+  try {
+    tab.pageLang = String(await tab.wc.executeJavaScriptInIsolatedWorld(1003, [{
+      code: "(document.documentElement.lang || (document.querySelector('meta[http-equiv=\"content-language\" i]') || {}).content || '').trim().toLowerCase()",
+    }]) || '').slice(0, 20);
+  } catch { tab.pageLang = ''; }
+  sendState();
+}
+
+const foreignLang = lang => !!lang && !/^(ru|und|x-)/.test(lang);
+
+// ───────────────────────────── QR-код страницы ─────────────────────────────
+
+let qrWin = null;
+let qrData = null;
+
+function qrImage(url, scale = 8) {
+  const bmp = qr.toBitmap(qr.encode(url), scale);
+  return nativeImage.createFromBitmap(bmp.data, { width: bmp.width, height: bmp.height });
+}
+
+function showQr(tab = activeTab()) {
+  const url = tab && displayUrl(tab);
+  if (!isWebPage(url)) return;
+  let image;
+  try { image = qrImage(url); } catch { dialog.showMessageBox(win, { type: 'info', message: 'Адрес слишком длинный для QR-кода' }); return; }
+  qrData = { url, title: tab.title || hostOf(url), host: hostOf(url), image };
+  if (qrWin && !qrWin.isDestroyed()) { qrWin.webContents.reload(); qrWin.focus(); return; }
+  qrWin = new BrowserWindow({
+    parent: win, modal: true, width: 380, height: 540, resizable: false, minimizable: false, maximizable: false,
+    title: 'QR-код страницы', icon: path.join(__dirname, 'ui', 'icon.png'), autoHideMenuBar: true, show: false,
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#202124' : '#ffffff',
+    webPreferences: { preload: path.join(__dirname, 'qr-preload.js'), contextIsolation: true, sandbox: true },
+  });
+  qrWin.setMenu(null);
+  qrWin.loadFile(path.join(__dirname, 'ui', 'qr.html'));
+  qrWin.once('ready-to-show', () => qrWin?.show());
+  qrWin.on('closed', () => { qrWin = null; qrData = null; });
+  qrWin.webContents.on('before-input-event', (e, input) => { if (input.type === 'keyDown' && input.key === 'Escape') { e.preventDefault(); qrWin?.close(); } });
+}
+
+const fromQrWindow = e => !!qrWin && !qrWin.isDestroyed() && e.sender === qrWin.webContents;
+
+ipcMain.handle('qr:get', e => {
+  if (!fromQrWindow(e) || !qrData) return null;
+  const dark = nativeTheme.shouldUseDarkColors;
+  return {
+    url: qrData.url, title: qrData.title, image: qrData.image.toDataURL(),
+    palette: palette(), dark, accent: (READER_ACCENTS[palette()] || READER_ACCENTS.default)[dark ? 1 : 0],
+  };
+});
+
+ipcMain.handle('qr:action', async (e, action) => {
+  if (!fromQrWindow(e) || !qrData) return false;
+  switch (action) {
+    case 'copy-link': clipboard.writeText(qrData.url); return true;
+    case 'copy-image': clipboard.writeImage(qrData.image); return true;
+    case 'save': {
+      const name = `qr-${(qrData.host || 'page').replace(/[^\w.-]+/g, '_')}.png`;
+      const r = await dialog.showSaveDialog(qrWin, {
+        title: 'Сохранить QR-код', defaultPath: path.join(app.getPath('downloads'), name),
+        filters: [{ name: 'Картинка PNG', extensions: ['png'] }],
+      });
+      if (r.canceled || !r.filePath) return false;
+      try { fs.writeFileSync(r.filePath, qrImage(qrData.url, 12).toPNG()); return true; } catch { return false; }
+    }
+    case 'close': qrWin?.close(); return true;
+  }
+  return false;
+});
+
 const blockedOnPage = new Map();       // webContents.id → сколько заблокировано на текущей странице
 
 const hostOf = url => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
@@ -1569,6 +2136,7 @@ function showContextMenu(tab, p) {
       { label: 'Копировать', role: 'copy' },
       { label: escMenu(`Найти в Google «${shorten(selection.replace(/\s+/g, ' '), 30)}»`), click: () => createTab(SEARCH + encodeURIComponent(selection), { index: nextIndex() }) },
     );
+    if (isWebPage(wc.getURL()) && !tab.speaking) items.push({ label: 'Читать вслух отсюда', click: () => startSpeak(tab) });
     sep();
   }
   if (!p.linkURL && p.mediaType === 'none' && !p.isEditable && !selection) {
@@ -1579,6 +2147,9 @@ function showContextMenu(tab, p) {
       { type: 'separator' },
       { label: 'Печать…', click: () => wc.print() },
       { label: 'Снимок страницы', enabled: wc === activeTab()?.wc, submenu: screenshotMenuItems() },
+      { label: isTranslatedUrl(wc.getURL()) ? 'Показать оригинал' : 'Перевести на русский', enabled: canTranslate(tab), click: () => toggleTranslate(tab) },
+      { label: 'QR-код страницы', enabled: isWebPage(displayUrl(tab)), click: () => showQr(tab) },
+      { label: tab.speaking ? 'Остановить чтение вслух' : 'Читать вслух', enabled: isWebPage(wc.getURL()), click: () => toggleSpeak(tab) },
     );
     sep();
   }
@@ -1600,15 +2171,17 @@ function handleShortcut(input) {
       case 'KeyT': shift ? reopenClosedTab() : newTabFocused(); return true;
       case 'KeyN': if (shift) { newIncognitoTab(); return true; } return false;
       case 'KeyS': if (shift) { toggleSplit(); return true; } return false;
-      case 'KeyW': case 'F4': if (t) closeTab(t.id); return true;
+      case 'KeyU': if (shift) { toggleSpeak(t); return true; } return false;
+      case 'KeyY': if (shift) { toggleTranslate(t); return true; } return false;
+      case 'KeyW': case 'F4': if (closableByShortcut(t)) closeTab(t.id); return true;
       case 'KeyL': focusAddress(); return true;
       case 'KeyR': if (t) shift ? t.wc.reloadIgnoringCache() : t.wc.reload(); return true;
       case 'F5': t?.wc.reloadIgnoringCache(); return true;
-      case 'KeyD': toggleBookmark(); return true;
+      case 'KeyD': if (shift) toggleDarkSites(); else toggleBookmark(); return true;
       case 'KeyF': openFind(); return true;
       case 'KeyP': t?.wc.print(); return true;
       case 'KeyH': chromeSend('popup', 'history'); return true;
-      case 'KeyJ': chromeSend('popup', 'downloads'); return true;
+      case 'KeyJ': openDownloadsPage(); return true;
       case 'KeyI': if (shift) { t?.wc.openDevTools(); return true; } return false;
       case 'Tab': case 'PageDown': if (code === 'Tab' && shift) switchTab(-1); else switchTab(1); return true;
       case 'PageUp': switchTab(-1); return true;
@@ -1662,6 +2235,11 @@ const commands = {
   home: () => navigateActive(HOME),
   newTab: newTabFocused,
   closeTab: id => closeTab(id),
+  closeTabSoft: id => { const t = tabs.find(x => x.id === id); if (closableByShortcut(t)) closeTab(id); },
+  toggleMute: id => toggleMute(tabs.find(x => x.id === id)),
+  toggleGroup: gid => toggleGroupCollapsed(gid),
+  groupMenu: (gid, x, y) => groupMenu(gid, x, y),
+  renameGroup: (gid, name) => { const g = groups.get(gid); if (g) { g.name = String(name || '').trim().slice(0, 40); } sendState(); },
   activate: id => activateTab(id, true),
   focusPage: () => activeTab()?.wc.focus(),
   resetZoom: () => zoom(activeTab(), 0),
@@ -1669,7 +2247,9 @@ const commands = {
   shieldMenu: (x, y) => showShieldMenu(x, y),
   toggleBookmark,
   toggleReader: () => toggleReader(),
+  toggleSpeak: () => toggleSpeak(),
   toggleSplit,
+  toggleTranslate: () => toggleTranslate(),
   screenshotMenu: (x, y) => popup(screenshotMenuItems(), x, y),
 
   openBookmark: (i, inNewTab) => {
@@ -1705,10 +2285,25 @@ const commands = {
     const tab = tabs.find(t => t.id === id);
     if (!tab) return;
     const i = tabs.indexOf(tab);
+    const others = tabs.filter(t => t !== tab && !t.pinned);
+    const right = tabs.slice(i + 1).filter(t => !t.pinned);
+    const muted = !tab.wc.isDestroyed() && tab.wc.isAudioMuted();
     popup([
       { label: 'Новая вкладка справа', click: () => { createTab(HOME, { index: i + 1 }); focusAddress(); } },
       { label: 'Обновить', click: () => (tab.pendingUrl ? activateTab(tab.id) : tab.wc.reload()) },
       { label: 'Дублировать', click: () => createTab(displayUrl(tab) || HOME, { index: i + 1 }) },
+      { label: tab.pinned ? 'Открепить вкладку' : 'Закрепить вкладку', enabled: !tab.incognito, click: () => setPinned(tab, !tab.pinned) },
+      { label: 'Добавить в новую группу', enabled: !tab.incognito, click: () => addToNewGroup(tab) },
+      ...([...groups.values()].some(g => g.id !== tab.groupId) && !tab.incognito ? [{
+        label: 'Добавить в группу',
+        submenu: [...groups.values()].filter(g => g.id !== tab.groupId).map(g => ({
+          label: escMenu(g.name || `Без названия (${(GROUP_COLORS.find(([id]) => id === g.color) || GROUP_COLORS[0])[1].toLowerCase()})`),
+          click: () => addToGroup(tab, g.id),
+        })),
+      }] : []),
+      ...(tab.groupId ? [{ label: 'Убрать из группы', click: () => leaveGroup(tab) }] : []),
+      { label: muted ? 'Включить звук вкладки' : 'Выключить звук вкладки', click: () => toggleMute(tab) },
+      { label: 'QR-код страницы', enabled: isWebPage(displayUrl(tab)), click: () => showQr(tab) },
       { type: 'separator' },
       ...(splitPartner(tab.id) ? [
         { label: 'Поменять страницы местами', click: swapSplit },
@@ -1721,9 +2316,9 @@ const commands = {
         { label: 'Открыть рядом новую вкладку', click: () => { activateTab(tab.id); openSplit(); } },
         { type: 'separator' },
       ]),
-      { label: 'Закрыть', accelerator: 'Ctrl+W', click: () => closeTab(tab.id) },
-      { label: 'Закрыть другие вкладки', enabled: tabs.length > 1, click: () => tabs.filter(t => t !== tab).forEach(t => closeTab(t.id)) },
-      { label: 'Закрыть вкладки справа', enabled: i < tabs.length - 1, click: () => tabs.slice(i + 1).forEach(t => closeTab(t.id)) },
+      { label: 'Закрыть', ...(tab.pinned ? {} : { accelerator: 'Ctrl+W' }), click: () => closeTab(tab.id) },
+      { label: 'Закрыть другие вкладки', enabled: others.length > 0, click: () => others.forEach(t => closeTab(t.id)) },
+      { label: 'Закрыть вкладки справа', enabled: right.length > 0, click: () => right.forEach(t => closeTab(t.id)) },
       { type: 'separator' },
       { label: 'Восстановить закрытую вкладку', accelerator: 'Ctrl+Shift+T', enabled: closedTabs.length > 0, click: reopenClosedTab },
     ], x, y);

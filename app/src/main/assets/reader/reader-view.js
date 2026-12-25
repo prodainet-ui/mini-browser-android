@@ -9,12 +9,14 @@
  *   apply(opts) — поменять размер, шрифт и фон, не перестраивая статью
  *   close()     — убрать режим чтения и вернуть страницу как была
  *   isOpen()
+ *   content(), lang() — текст статьи и её язык (для чтения вслух, reader/speak.js)
  *
  * opts: { size, font: 'serif'|'sans', bg: 'auto'|'light'|'sepia'|'dark', dark, accent, accentDark, mobile }
  *
  * Обратно в браузер сообщения идут через console.log со строкой-меткой (её ловит браузер):
  *   __glassreader__{"type":"prefs","size":19,"font":"serif","bg":"auto"}
  *   __glassreader__{"type":"close"}
+ *   __glassreader__{"type":"speak"}   — кнопка «Читать вслух» на панели
  * Браузер проверяет значения сам, поэтому страница не может подсунуть ничего опасного.
  */
 /* global Readability */
@@ -170,6 +172,7 @@
       '.content td, .content th { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; }',
       '.content hr { border: 0; border-top: 1px solid var(--line); margin: 2em 0; }',
       '.content sup, .content sub { line-height: 0; }',
+      '.gb-speaking { background: var(--hl); border-radius: 4px; box-shadow: 0 0 0 .25em var(--hl); transition: background .2s ease; }',
       '.toast { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); max-width: calc(100% - 32px);',
       '  background: rgba(32,33,36,.94); color: #fff; font: 14px/1.4 ' + FONTS.sans + '; padding: 10px 16px; border-radius: 10px;',
       '  box-shadow: 0 6px 24px rgba(0,0,0,.25); pointer-events: none; opacity: 0; transition: opacity .2s ease; }',
@@ -248,6 +251,10 @@
     grow.className = 'grow';
     bar.appendChild(grow);
 
+    var speak = button('', 'Читать вслух', 'speak', function () { send({ type: 'speak' }); });
+    speak.appendChild(svgIcon(['M4 9.5h3.5L12 5.8v12.4l-4.5-3.7H4z', 'M15.5 9.2a4 4 0 0 1 0 5.6', 'M18.2 6.6a7.6 7.6 0 0 1 0 10.8']));
+    bar.appendChild(speak);
+
     var sizes = document.createElement('span');
     sizes.className = 'group';
     var smaller = button('A−', 'Мельче', 'font-sans', function () { stepSize(-1); });
@@ -300,6 +307,7 @@
     s.setProperty('--bar', sc.t.bar);
     s.setProperty('--code', sc.t.code);
     s.setProperty('--accent', sc.accent);
+    s.setProperty('--hl', hexAlpha(sc.accent, sc.name === 'dark' ? 0.28 : 0.2));
     s.setProperty('--font', FONTS[prefs.font]);
     s.setProperty('--size', prefs.size + 'px');
     s.setProperty('color-scheme', sc.name === 'dark' ? 'dark' : 'light');
@@ -311,6 +319,16 @@
     ui.serif.classList.toggle('on', prefs.font === 'serif');
     ui.sans.classList.toggle('on', prefs.font === 'sans');
     Object.keys(ui.dots).forEach(function (k) { ui.dots[k].classList.toggle('on', prefs.bg === k); });
+  }
+
+  function hexAlpha(hex, a) {
+    var n = parseInt(hex.slice(1), 16);
+    return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + a + ')';
+  }
+
+  // Чтение вслух (reader/speak.js) узнаёт, что режим чтения открылся или закрылся
+  function speakHook() {
+    try { if (window.__glassSpeak) window.__glassSpeak.readerChanged(); } catch (e) { /* чтение вслух не запущено */ }
   }
 
   // На телефоне сайты в «версии для ПК» шириной 980px — без этого текст был бы мелким
@@ -383,6 +401,7 @@
     var art = document.createElement('article');
     var kicker = document.createElement('p');
     kicker.className = 'kicker';
+    kicker.setAttribute('data-gb-nospeak', '');   // чтение вслух начинает с заголовка
     kicker.textContent = siteName(article);
     art.appendChild(kicker);
 
@@ -393,6 +412,7 @@
 
     var meta = document.createElement('p');
     meta.className = 'meta';
+    meta.setAttribute('data-gb-nospeak', '');
     var bits = [];
     if (article.byline && article.byline.length < 120) bits.push(article.byline.trim());
     bits.push(readingMinutes(article.textContent) + ' мин чтения');
@@ -460,8 +480,9 @@
       }
     } catch (e) { popover = false; }
 
-    state = { host: host, scroller: scroller, ui: ui, saved: saved, popover: popover, title: h1.textContent };
+    state = { host: host, scroller: scroller, ui: ui, saved: saved, popover: popover, title: h1.textContent, article: art, lang: article.lang || '' };
     paint();
+    speakHook();
     try { scroller.focus({ preventScroll: true }); } catch (e) { scroller.focus(); }
     return { ok: true, title: h1.textContent };
   }
@@ -477,6 +498,7 @@
     else root.style.removeProperty('overflow');
     restoreViewport(st.saved.viewport);
     try { if (st.saved.focus && st.saved.focus.focus) st.saved.focus.focus({ preventScroll: true }); } catch (e) { /* нет фокуса */ }
+    speakHook();
     return true;
   }
 
@@ -487,7 +509,12 @@
   }
 
   Object.defineProperty(window, '__glassReader', {
-    value: Object.freeze({ open: open, close: close, apply: apply, isOpen: function () { return !!state; } }),
+    value: Object.freeze({
+      open: open, close: close, apply: apply,
+      isOpen: function () { return !!state; },
+      content: function () { return state ? state.article : null; },
+      lang: function () { return state ? state.lang : ''; },
+    }),
     configurable: false, enumerable: false, writable: false,
   });
 })();

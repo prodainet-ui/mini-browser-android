@@ -141,6 +141,55 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 .tab.narrow { padding: 0; justify-content: center; }
 .tab.narrow .title { display: none; }
 
+/* Звук вкладки: динамик, по нажатию звук выключается */
+.tab .audio {
+  width: 22px; height: 22px; border-radius: 50%; flex: none;
+  display: flex; align-items: center; justify-content: center; color: var(--muted);
+}
+.tab .audio[hidden] { display: none; }
+.tab .audio svg { width: 15px; height: 15px; stroke-width: 1.9; }
+.tab .audio:hover { background: var(--press); color: var(--text); }
+.tab .audio[data-icon="sound"] { color: var(--accent); }
+.tab.narrow.has-audio .fav { display: none; }
+
+/* Закреплённые вкладки: узкий значок слева, без кнопки закрытия */
+.tab.pinned {
+  flex: none; min-width: 0; width: auto; padding: 0 11px; gap: 4px; justify-content: center;
+}
+.tab.pinned .title, .tab.pinned .close { display: none; }
+.tab.pinned:not(.active)::after {
+  content: ""; position: absolute; left: 50%; bottom: 3px; width: 4px; height: 4px; margin-left: -2px;
+  border-radius: 50%; background: var(--accent); opacity: .55;
+}
+.tab.pinned + .tab:not(.pinned) { margin-left: 4px; }
+
+/* Группы вкладок: цветная подпись перед вкладками группы и цветная черта под ними */
+.group-chip {
+  flex: none; align-self: center; height: 22px; margin: 0 2px 0 6px; padding: 0 9px;
+  display: flex; align-items: center; gap: 5px; border-radius: 11px;
+  background: var(--group); color: #fff; font-size: 12px; font-weight: 600;
+  max-width: 140px; position: relative; -webkit-app-region: no-drag; cursor: var(--gb-hand, pointer);
+}
+.group-chip.unnamed { padding: 0; width: 14px; height: 14px; border-radius: 50%; }
+.group-chip.unnamed:has(input) { width: auto; height: 22px; padding: 0 6px; border-radius: 11px; }
+.group-chip .g-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.group-chip .g-count {
+  min-width: 16px; height: 16px; border-radius: 8px; padding: 0 4px; font-size: 11px;
+  display: none; align-items: center; justify-content: center; background: rgba(255, 255, 255, .28);
+}
+.group-chip.collapsed .g-count { display: flex; }
+.group-chip.unnamed.collapsed { width: auto; height: 20px; padding: 0 3px; border-radius: 10px; }
+.group-chip input {
+  width: 110px; height: 18px; border: 0; border-radius: 4px; padding: 0 5px; outline: none;
+  font: inherit; font-weight: 500; color: var(--text); background: var(--field-focus, #fff);
+}
+.tab.grouped::after {
+  content: ""; position: absolute; left: 6px; right: 6px; bottom: 0; height: 2px;
+  border-radius: 1px; background: var(--group);
+}
+.tab.grouped.active::after { left: 0; right: 0; }
+.tab[hidden] { display: none; }
+
 .spinner {
   width: 14px;
   height: 14px;
@@ -191,7 +240,10 @@ svg { display: block; width: 18px; height: 18px; fill: none; stroke: currentColo
 #star.on { color: var(--accent); }
 #reader.on { color: var(--accent); background: var(--hover); }
 #reader.on svg { fill: currentColor; fill-opacity: .18; }
+#speak.on { color: var(--accent); background: var(--hover); }
+#speak.on svg path:first-child { fill: currentColor; fill-opacity: .25; }
 #star.on svg { fill: currentColor; }
+#translate.on { color: var(--accent); background: var(--hover); }
 #shot.done { color: var(--accent); background: var(--hover); }
 #split.on { color: var(--accent); background: var(--hover); }
 #split.on svg { fill: currentColor; fill-opacity: .18; }
@@ -665,4 +717,337 @@ html[data-palette="aero"] body.glass #findbar {
     background: linear-gradient(180deg, rgba(160, 225, 255, .18), rgba(160, 225, 255, .05));
   }
   html[data-palette="aero"] .pill.accent, html[data-palette="aero"] .pill.accent:hover { text-shadow: none; }
+}
+
+/* ═══════════ Стили интерфейса: Новогодний, Miami city, Летний ═══════════
+   Каждый меняет не только цвета: на полосе вкладок рисунок (гирлянда и снег,
+   закат с небоскрёбами и пальмами, солнце с облаками), своя полоска под панелью
+   закладок, свои поле адреса и кнопка «Обновить». Картинки — SVG в ui/themes. */
+
+/* Общая основа: рисунок полосы вкладок и цветная полоска сверху активной вкладки */
+html[data-palette="newyear"] #tabstrip, html[data-palette="newyear"] body.glass #tabstrip,
+html[data-palette="miami"] #tabstrip, html[data-palette="miami"] body.glass #tabstrip,
+html[data-palette="summer"] #tabstrip, html[data-palette="summer"] body.glass #tabstrip,
+html[data-palette="autumn"] #tabstrip, html[data-palette="autumn"] body.glass #tabstrip,
+html[data-palette="spring"] #tabstrip, html[data-palette="spring"] body.glass #tabstrip,
+html[data-palette="space"] #tabstrip, html[data-palette="space"] body.glass #tabstrip {
+  background: var(--th-deco) right 160px center / auto 38px no-repeat, var(--th-sky);
+  box-shadow: inset 0 1px 0 var(--th-rim);
+}
+html[data-palette="newyear"] .tab.active, html[data-palette="newyear"] body.glass .tab.active,
+html[data-palette="miami"] .tab.active, html[data-palette="miami"] body.glass .tab.active,
+html[data-palette="summer"] .tab.active, html[data-palette="summer"] body.glass .tab.active,
+html[data-palette="autumn"] .tab.active, html[data-palette="autumn"] body.glass .tab.active,
+html[data-palette="spring"] .tab.active, html[data-palette="spring"] body.glass .tab.active,
+html[data-palette="space"] .tab.active, html[data-palette="space"] body.glass .tab.active {
+  background: var(--th-tabline) top / 100% 2px no-repeat, var(--bar);
+  box-shadow: 0 -3px 10px -5px var(--th-shade);
+}
+html[data-palette="newyear"] body.glass .tab.active,
+html[data-palette="miami"] body.glass .tab.active,
+html[data-palette="summer"] body.glass .tab.active,
+html[data-palette="autumn"] body.glass .tab.active,
+html[data-palette="spring"] body.glass .tab.active,
+html[data-palette="space"] body.glass .tab.active {
+  background: var(--th-tabline) top / 100% 2px no-repeat, var(--glass-bar);
+}
+html[data-palette="newyear"] .tab:not(.active):hover, html[data-palette="newyear"] body.glass .tab:not(.active):hover,
+html[data-palette="miami"] .tab:not(.active):hover, html[data-palette="miami"] body.glass .tab:not(.active):hover,
+html[data-palette="summer"] .tab:not(.active):hover, html[data-palette="summer"] body.glass .tab:not(.active):hover,
+html[data-palette="autumn"] .tab:not(.active):hover, html[data-palette="autumn"] body.glass .tab:not(.active):hover,
+html[data-palette="spring"] .tab:not(.active):hover, html[data-palette="spring"] body.glass .tab:not(.active):hover,
+html[data-palette="space"] .tab:not(.active):hover, html[data-palette="space"] body.glass .tab:not(.active):hover {
+  background: var(--tab-hover);
+  box-shadow: none;
+}
+html[data-palette="newyear"] #bookmarks, html[data-palette="newyear"] #findbar,
+html[data-palette="miami"] #bookmarks, html[data-palette="miami"] #findbar,
+html[data-palette="summer"] #bookmarks, html[data-palette="summer"] #findbar,
+html[data-palette="autumn"] #bookmarks, html[data-palette="autumn"] #findbar,
+html[data-palette="spring"] #bookmarks, html[data-palette="spring"] #findbar,
+html[data-palette="space"] #bookmarks, html[data-palette="space"] #findbar {
+  background: var(--th-ribbon) bottom / var(--th-ribbon-size) repeat-x, var(--bar);
+  border-bottom-color: transparent;
+}
+html[data-palette="newyear"] body.glass #bookmarks, html[data-palette="newyear"] body.glass #findbar,
+html[data-palette="miami"] body.glass #bookmarks, html[data-palette="miami"] body.glass #findbar,
+html[data-palette="summer"] body.glass #bookmarks, html[data-palette="summer"] body.glass #findbar,
+html[data-palette="autumn"] body.glass #bookmarks, html[data-palette="autumn"] body.glass #findbar,
+html[data-palette="spring"] body.glass #bookmarks, html[data-palette="spring"] body.glass #findbar,
+html[data-palette="space"] body.glass #bookmarks, html[data-palette="space"] body.glass #findbar {
+  background: var(--th-ribbon) bottom / var(--th-ribbon-size) repeat-x, var(--glass-bar);
+}
+html[data-palette="newyear"] #omnibox, html[data-palette="newyear"] body.glass #omnibox,
+html[data-palette="miami"] #omnibox, html[data-palette="miami"] body.glass #omnibox,
+html[data-palette="summer"] #omnibox, html[data-palette="summer"] body.glass #omnibox,
+html[data-palette="autumn"] #omnibox, html[data-palette="autumn"] body.glass #omnibox,
+html[data-palette="spring"] #omnibox, html[data-palette="spring"] body.glass #omnibox,
+html[data-palette="space"] #omnibox, html[data-palette="space"] body.glass #omnibox {
+  border: 1px solid var(--th-edge);
+  padding: 0 5px 0 11px;
+  box-shadow: inset 0 1px 2px var(--th-shade);
+}
+html[data-palette="newyear"] #omnibox:focus-within, html[data-palette="newyear"] body.glass #omnibox:focus-within,
+html[data-palette="miami"] #omnibox:focus-within, html[data-palette="miami"] body.glass #omnibox:focus-within,
+html[data-palette="summer"] #omnibox:focus-within, html[data-palette="summer"] body.glass #omnibox:focus-within,
+html[data-palette="autumn"] #omnibox:focus-within, html[data-palette="autumn"] body.glass #omnibox:focus-within,
+html[data-palette="spring"] #omnibox:focus-within, html[data-palette="spring"] body.glass #omnibox:focus-within,
+html[data-palette="space"] #omnibox:focus-within, html[data-palette="space"] body.glass #omnibox:focus-within {
+  border-color: var(--accent);
+  box-shadow: inset 0 1px 2px var(--th-shade), 0 0 0 3px var(--th-ring), 0 0 12px var(--th-glow);
+}
+html[data-palette="newyear"] .pill.accent, html[data-palette="newyear"] .pill.accent:hover,
+html[data-palette="miami"] .pill.accent, html[data-palette="miami"] .pill.accent:hover,
+html[data-palette="summer"] .pill.accent, html[data-palette="summer"] .pill.accent:hover,
+html[data-palette="autumn"] .pill.accent, html[data-palette="autumn"] .pill.accent:hover,
+html[data-palette="spring"] .pill.accent, html[data-palette="spring"] .pill.accent:hover,
+html[data-palette="space"] .pill.accent, html[data-palette="space"] .pill.accent:hover {
+  background: var(--th-button);
+  color: var(--th-on-button);
+  box-shadow: inset 0 0 0 1px var(--th-button-rim), inset 0 1px 0 rgba(255, 255, 255, .45), 0 1px 4px var(--th-shade);
+}
+html[data-palette="newyear"] #dl-badge,
+html[data-palette="miami"] #dl-badge,
+html[data-palette="summer"] #dl-badge,
+html[data-palette="autumn"] #dl-badge,
+html[data-palette="spring"] #dl-badge,
+html[data-palette="space"] #dl-badge { background: var(--badge); box-shadow: 0 0 6px var(--th-glow); }
+
+/* ─── Новогодний: морозное небо, гирлянда с огоньками, снежинки, леденцовая лента ─── */
+html[data-palette="newyear"] {
+  --strip: #e3eef8; --bar: #ffffff; --tab-hover: #f0f6fc; --field: #f3f7fb; --field-focus: #ffffff;
+  --text: #1d2a35; --muted: #566878; --line: #d3dfea;
+  --hover: rgba(198, 40, 40, .08); --press: rgba(198, 40, 40, .16);
+  --accent: #c62828; --badge: #2e8b3e; --glass-rgb: 244, 249, 253;
+  --th-sky: linear-gradient(180deg, #f8fbff 0%, #e6f0f9 55%, #d6e6f4 100%);
+  --th-deco: url("themes/newyear-snow.svg");
+  --th-garland: url("themes/newyear-garland.svg");
+  --th-rim: rgba(255, 255, 255, .9);
+  --th-tabline: linear-gradient(90deg, #c62828, #e53935 40%, #f9b800 50%, #e53935 60%, #c62828);
+  --th-ribbon: repeating-linear-gradient(135deg, #d32f2f 0 5px, #ffffff 5px 10px, #2e8b3e 10px 15px, #ffffff 15px 20px);
+  --th-ribbon-size: 100% 3px;
+  --th-edge: #c3d6e8; --th-shade: rgba(40, 80, 120, .16);
+  --th-ring: rgba(198, 40, 40, .14); --th-glow: rgba(249, 184, 0, .35);
+  --th-button: linear-gradient(180deg, #ef5350 0%, #d32f2f 50%, #b71c1c 100%);
+  --th-button-rim: #f9c74f; --th-on-button: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-palette="newyear"] {
+    --strip: #0f2139; --bar: #16283f; --tab-hover: #1c3350; --field: #0e1c2f; --field-focus: #0e1c2f;
+    --text: #eaf1fa; --muted: #9fb3c9; --line: #2b4263;
+    --hover: rgba(255, 211, 77, .1); --press: rgba(255, 211, 77, .18);
+    --accent: #ff7a7a; --badge: #ffd34d; --glass-rgb: 22, 40, 63;
+    --th-sky: linear-gradient(180deg, #0a1628 0%, #11264a 70%, #173062 100%);
+    --th-deco: url("themes/newyear-snow-dark.svg");
+    --th-garland: url("themes/newyear-garland-dark.svg");
+    --th-rim: rgba(160, 200, 255, .18);
+    --th-tabline: linear-gradient(90deg, #ff5a5a, #ffd34d 50%, #5be37a);
+    --th-ribbon: repeating-linear-gradient(135deg, #e04848 0 5px, #e9eef5 5px 10px, #3fb45a 10px 15px, #e9eef5 15px 20px);
+    --th-edge: #2f4a6e; --th-shade: rgba(0, 0, 0, .4);
+    --th-ring: rgba(255, 122, 122, .18); --th-glow: rgba(255, 211, 77, .35);
+    --th-button: linear-gradient(180deg, #ff6b6b 0%, #e04848 50%, #c33131 100%);
+    --th-button-rim: #ffd34d; --th-on-button: #ffffff;
+  }
+}
+/* Гирлянда висит по всему верху окна, поверх вкладок, и не мешает щелчкам */
+html[data-palette="newyear"] #tabstrip::before {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; top: 0;
+  height: 12px;
+  background: var(--th-garland) left top / 140px 12px repeat-x;
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* ─── Miami city: розово-персиковый закат, неон, небоскрёбы и пальмы ─── */
+html[data-palette="miami"] {
+  --strip: #ffd9e4; --bar: #fff7fa; --tab-hover: #ffe9f1; --field: #fdeef4; --field-focus: #ffffff;
+  --text: #2a1633; --muted: #7a5680; --line: #f1cfe0;
+  --hover: rgba(216, 27, 120, .08); --press: rgba(216, 27, 120, .16);
+  --accent: #d81b78; --badge: #00a8a8; --glass-rgb: 255, 244, 249;
+  --th-sky: linear-gradient(180deg, #ffeaf3 0%, #ffd2e2 50%, #ffc3a8 100%);
+  --th-deco: url("themes/miami-city.svg");
+  --th-rim: rgba(255, 255, 255, .85);
+  --th-tabline: linear-gradient(90deg, #ff4f9a, #ff9e40 50%, #21c7c7);
+  --th-ribbon: linear-gradient(90deg, #ff4f9a, #ff9e40 50%, #21c7c7);
+  --th-ribbon-size: 100% 2px;
+  --th-edge: #f2bcd5; --th-shade: rgba(150, 40, 100, .16);
+  --th-ring: rgba(216, 27, 120, .14); --th-glow: rgba(255, 79, 154, .4);
+  --th-button: linear-gradient(90deg, #ff4f9a 0%, #ff7a6b 55%, #ff9e40 100%);
+  --th-button-rim: rgba(255, 255, 255, .6); --th-on-button: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-palette="miami"] {
+    --strip: #1c0a36; --bar: #241040; --tab-hover: #2f1552; --field: #170a2b; --field-focus: #170a2b;
+    --text: #fbe9ff; --muted: #c4a6d8; --line: #4a2a6e;
+    --hover: rgba(255, 79, 163, .12); --press: rgba(255, 79, 163, .22);
+    --accent: #ff4fa3; --badge: #2de2e6; --glass-rgb: 36, 16, 64;
+    --th-sky: radial-gradient(60% 120% at calc(100% - 350px) 120%, rgba(255, 45, 149, .45), transparent 70%),
+              linear-gradient(180deg, #12052a 0%, #220a44 60%, #3a0f5c 100%);
+    --th-deco: url("themes/miami-city-dark.svg");
+    --th-rim: rgba(255, 140, 220, .2);
+    --th-tabline: linear-gradient(90deg, #ff4fa3, #2de2e6);
+    --th-ribbon: linear-gradient(90deg, #ff4fa3, #b14cff 50%, #2de2e6);
+    --th-edge: #5a2f86; --th-shade: rgba(0, 0, 0, .45);
+    --th-ring: rgba(255, 79, 163, .2); --th-glow: rgba(45, 226, 230, .4);
+    --th-button: linear-gradient(90deg, #ff4fa3 0%, #b14cff 100%);
+    --th-button-rim: rgba(255, 200, 240, .35); --th-on-button: #ffffff;
+  }
+  /* Неоновое свечение названия активной вкладки */
+  html[data-palette="miami"] .tab.active .title { text-shadow: 0 0 8px rgba(255, 79, 163, .55); }
+}
+
+/* ─── Летний: голубое небо, солнце и облака, тёплый песок, морская волна ─── */
+html[data-palette="summer"] {
+  --strip: #bfe7fb; --bar: #fffdf6; --tab-hover: #eaf7ff; --field: #f8f3e6; --field-focus: #ffffff;
+  --text: #1f2d36; --muted: #556a74; --line: #ebe1c9;
+  --hover: rgba(239, 108, 0, .09); --press: rgba(239, 108, 0, .18);
+  --accent: #e8650a; --badge: #00acc1; --glass-rgb: 255, 252, 242;
+  --th-sky: linear-gradient(180deg, #8fd3f7 0%, #b8e5fb 55%, #def4ff 100%);
+  --th-deco: url("themes/summer-sky.svg");
+  --th-rim: rgba(255, 255, 255, .7);
+  --th-tabline: linear-gradient(90deg, #ffb300, #ff7a1a);
+  --th-ribbon: url("themes/summer-wave.svg");
+  --th-ribbon-size: 24px 5px;
+  --th-edge: #e3d5b4; --th-shade: rgba(120, 90, 30, .14);
+  --th-ring: rgba(239, 108, 0, .14); --th-glow: rgba(255, 196, 0, .4);
+  --th-button: linear-gradient(180deg, #ffc23d 0%, #ff9a1f 50%, #f57c00 100%);
+  --th-button-rim: rgba(255, 255, 255, .55); --th-on-button: #3a2200;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-palette="summer"] {
+    --strip: #0f2a3d; --bar: #172d3d; --tab-hover: #1d3748; --field: #0f2230; --field-focus: #0f2230;
+    --text: #f4efe2; --muted: #a9bac2; --line: #2c4a5c;
+    --hover: rgba(255, 183, 77, .1); --press: rgba(255, 183, 77, .2);
+    --accent: #ffb74d; --badge: #4dd0e1; --glass-rgb: 23, 45, 61;
+    --th-sky: linear-gradient(180deg, #081a2a 0%, #0f2a40 60%, #15384f 100%);
+    --th-deco: url("themes/summer-sky-dark.svg");
+    --th-rim: rgba(255, 230, 160, .12);
+    --th-tabline: linear-gradient(90deg, #ffb74d, #ffe082);
+    --th-ribbon: url("themes/summer-wave-dark.svg");
+    --th-edge: #2e5268; --th-shade: rgba(0, 0, 0, .4);
+    --th-ring: rgba(255, 183, 77, .18); --th-glow: rgba(255, 229, 122, .35);
+    --th-button: linear-gradient(180deg, #ffd27a 0%, #ffb74d 50%, #f59f2a 100%);
+    --th-button-rim: rgba(255, 240, 200, .4); --th-on-button: #2a1a00;
+  }
+}
+
+/* ═══════════ Стили интерфейса: Осенний, Весенний, Космос ═══════════
+   Устроены так же, как Новогодний, Miami city и Летний: рисунок на полосе вкладок
+   (ветка клёна, ветка сакуры, планета с кольцом), бледный узор по всей полосе
+   (падающие листья, лепестки, звёзды), своя полоска под закладками и своя кнопка. */
+
+/* ─── Осенний: тёплое янтарное небо, кленовые листья, ржавая кнопка ─── */
+html[data-palette="autumn"] {
+  --strip: #ffe7c7; --bar: #fffaf2; --tab-hover: #fff1de; --field: #fbf1e3; --field-focus: #ffffff;
+  --text: #3a2414; --muted: #7a5a40; --line: #efd9bd;
+  --hover: rgba(196, 80, 26, .08); --press: rgba(196, 80, 26, .16);
+  --accent: #c4501a; --badge: #8d6e1f; --glass-rgb: 255, 246, 233;
+  --th-sky: url("themes/autumn-fall.svg") left top / 180px 38px repeat-x,
+            linear-gradient(180deg, #fff4e0 0%, #ffe3bf 55%, #ffd5a3 100%);
+  --th-deco: url("themes/autumn-leaves.svg");
+  --th-rim: rgba(255, 255, 255, .75);
+  --th-tabline: linear-gradient(90deg, #f9a825, #ef6c00 50%, #c62828);
+  --th-ribbon: linear-gradient(90deg, #f9a825, #ef6c00 35%, #c62828 70%, #6d4c41);
+  --th-ribbon-size: 100% 3px;
+  --th-edge: #e8cfae; --th-shade: rgba(120, 60, 20, .15);
+  --th-ring: rgba(196, 80, 26, .14); --th-glow: rgba(249, 168, 37, .38);
+  --th-button: linear-gradient(180deg, #f08a3c 0%, #d9601f 50%, #b8441a 100%);
+  --th-button-rim: #ffd08a; --th-on-button: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-palette="autumn"] {
+    --strip: #24150d; --bar: #2e1b10; --tab-hover: #3a2416; --field: #20130b; --field-focus: #20130b;
+    --text: #fbeee0; --muted: #c9a98c; --line: #4e3220;
+    --hover: rgba(255, 178, 107, .1); --press: rgba(255, 178, 107, .2);
+    --accent: #ffb26b; --badge: #e6a23c; --glass-rgb: 46, 27, 16;
+    --th-sky: url("themes/autumn-fall-dark.svg") left top / 180px 38px repeat-x,
+              linear-gradient(180deg, #1a0f09 0%, #2a170e 60%, #3a1f12 100%);
+    --th-deco: url("themes/autumn-leaves-dark.svg");
+    --th-rim: rgba(255, 200, 140, .14);
+    --th-tabline: linear-gradient(90deg, #ffcc66, #ff8a3d 50%, #e0533c);
+    --th-ribbon: linear-gradient(90deg, #ffcc66, #ff8a3d 35%, #e0533c 70%, #8d6e63);
+    --th-edge: #573a26; --th-shade: rgba(0, 0, 0, .42);
+    --th-ring: rgba(255, 178, 107, .18); --th-glow: rgba(255, 204, 102, .33);
+    --th-button: linear-gradient(180deg, #ffb26b 0%, #f08a3c 50%, #d9601f 100%);
+    --th-button-rim: rgba(255, 220, 170, .45); --th-on-button: #2a1205;
+  }
+}
+
+/* ─── Весенний: нежное розово-мятное небо, ветка сакуры, лепестки ─── */
+html[data-palette="spring"] {
+  --strip: #fbe8ef; --bar: #fffbfc; --tab-hover: #fdf0f5; --field: #f8f1f4; --field-focus: #ffffff;
+  --text: #33212b; --muted: #7d5b6b; --line: #f0d6e1;
+  --hover: rgba(209, 71, 122, .08); --press: rgba(209, 71, 122, .16);
+  --accent: #d1477a; --badge: #43a047; --glass-rgb: 255, 248, 251;
+  --th-sky: url("themes/spring-fall.svg") left top / 180px 38px repeat-x,
+            linear-gradient(180deg, #fff3f7 0%, #fde6ef 50%, #e9f6e8 100%);
+  --th-deco: url("themes/spring-sakura.svg");
+  --th-rim: rgba(255, 255, 255, .85);
+  --th-tabline: linear-gradient(90deg, #f48fb1, #d1477a 50%, #7cc576);
+  --th-ribbon: linear-gradient(90deg, #f8bbd0, #f06292 40%, #9ccc65 75%, #66bb6a);
+  --th-ribbon-size: 100% 3px;
+  --th-edge: #efc6d6; --th-shade: rgba(150, 50, 90, .14);
+  --th-ring: rgba(209, 71, 122, .14); --th-glow: rgba(244, 143, 177, .4);
+  --th-button: linear-gradient(180deg, #f78fb3 0%, #e0608f 50%, #c93d70 100%);
+  --th-button-rim: rgba(255, 255, 255, .65); --th-on-button: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-palette="spring"] {
+    --strip: #1d1526; --bar: #271c31; --tab-hover: #32253f; --field: #181120; --field-focus: #181120;
+    --text: #fbeef5; --muted: #c8a9bf; --line: #45334f;
+    --hover: rgba(255, 143, 184, .11); --press: rgba(255, 143, 184, .2);
+    --accent: #ff8fb8; --badge: #81c784; --glass-rgb: 39, 28, 49;
+    --th-sky: url("themes/spring-fall-dark.svg") left top / 180px 38px repeat-x,
+              linear-gradient(180deg, #140e1c 0%, #21182c 60%, #2c1f38 100%);
+    --th-deco: url("themes/spring-sakura-dark.svg");
+    --th-rim: rgba(255, 190, 220, .16);
+    --th-tabline: linear-gradient(90deg, #ffb7d2, #ff8fb8 50%, #8fd694);
+    --th-ribbon: linear-gradient(90deg, #ffb7d2, #ff8fb8 40%, #a5d6a7 75%, #81c784);
+    --th-edge: #4f3a5a; --th-shade: rgba(0, 0, 0, .42);
+    --th-ring: rgba(255, 143, 184, .2); --th-glow: rgba(255, 183, 210, .35);
+    --th-button: linear-gradient(180deg, #ffb7d2 0%, #ff8fb8 50%, #f06292 100%);
+    --th-button-rim: rgba(255, 230, 240, .45); --th-on-button: #3a0f22;
+  }
+}
+
+/* ─── Космос: светлый — сиреневое утреннее небо, тёмный — глубокий космос со звёздами ─── */
+html[data-palette="space"] {
+  --strip: #e6e7ff; --bar: #fbfbff; --tab-hover: #f0f0ff; --field: #f2f2fb; --field-focus: #ffffff;
+  --text: #1e1c3a; --muted: #5d5a85; --line: #d9d8f2;
+  --hover: rgba(91, 76, 219, .08); --press: rgba(91, 76, 219, .16);
+  --accent: #5b4cdb; --badge: #0097a7; --glass-rgb: 246, 246, 255;
+  --th-sky: url("themes/space-fall.svg") left top / 180px 38px repeat-x,
+            linear-gradient(180deg, #f2f2ff 0%, #e2e3ff 55%, #d6d4fb 100%);
+  --th-deco: url("themes/space-planets.svg");
+  --th-rim: rgba(255, 255, 255, .85);
+  --th-tabline: linear-gradient(90deg, #7c4dff, #5b4cdb 50%, #00b8d4);
+  --th-ribbon: linear-gradient(90deg, #7c4dff, #5b4cdb 45%, #00b8d4);
+  --th-ribbon-size: 100% 2px;
+  --th-edge: #cfcdf2; --th-shade: rgba(60, 50, 150, .15);
+  --th-ring: rgba(91, 76, 219, .14); --th-glow: rgba(124, 77, 255, .35);
+  --th-button: linear-gradient(90deg, #7c4dff 0%, #5b4cdb 55%, #3f51b5 100%);
+  --th-button-rim: rgba(255, 255, 255, .55); --th-on-button: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-palette="space"] {
+    --strip: #0b1030; --bar: #12173a; --tab-hover: #1a2050; --field: #090d26; --field-focus: #090d26;
+    --text: #eceaff; --muted: #a6a3d6; --line: #2b3170;
+    --hover: rgba(164, 147, 255, .12); --press: rgba(164, 147, 255, .22);
+    --accent: #a493ff; --badge: #31d0ff; --glass-rgb: 18, 23, 58;
+    --th-sky: url("themes/space-fall-dark.svg") left top / 180px 38px repeat-x,
+              radial-gradient(50% 140% at calc(100% - 330px) 50%, rgba(124, 77, 255, .28), transparent 70%),
+              linear-gradient(180deg, #050816 0%, #0b1030 60%, #141a46 100%);
+    --th-deco: url("themes/space-planets-dark.svg");
+    --th-rim: rgba(170, 160, 255, .16);
+    --th-tabline: linear-gradient(90deg, #b388ff, #31d0ff);
+    --th-ribbon: linear-gradient(90deg, #b388ff, #7c4dff 45%, #31d0ff);
+    --th-edge: #313a80; --th-shade: rgba(0, 0, 0, .5);
+    --th-ring: rgba(164, 147, 255, .2); --th-glow: rgba(49, 208, 255, .4);
+    --th-button: linear-gradient(90deg, #7c4dff 0%, #31a8ff 100%);
+    --th-button-rim: rgba(200, 190, 255, .35); --th-on-button: #ffffff;
+  }
+  /* Мягкое свечение названия активной вкладки, как у звезды */
+  html[data-palette="space"] .tab.active .title { text-shadow: 0 0 8px rgba(164, 147, 255, .5); }
 }

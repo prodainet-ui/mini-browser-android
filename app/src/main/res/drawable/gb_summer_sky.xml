@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Летний: солнце с лучами и облака у правого края верхней панели -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp" android:height="60dp"
+    android:viewportWidth="200" android:viewportHeight="60">
+    <path android:fillColor="#59FFF3B0" android:pathData="M173.00,10.00a13.00,13.00 0 1,0 26.00,0a13.00,13.00 0 1,0 -26.00,0Z" />
+    <path android:strokeColor="#FFB300" android:strokeWidth="1.6" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M194.0,10.0L197.0,10.0M192.9,14.0L195.5,15.5M190.0,16.9L191.5,19.5M186.0,18.0L186.0,21.0M182.0,16.9L180.5,19.5M179.1,14.0L176.5,15.5M178.0,10.0L175.0,10.0M179.1,6.0L176.5,4.5M182.0,3.1L180.5,0.5M186.0,2.0L186.0,-1.0M190.0,3.1L191.5,0.5M192.9,6.0L195.5,4.5" />
+    <path android:fillColor="#FFC72C" android:pathData="M180.00,10.00a6.00,6.00 0 1,0 12.00,0a6.00,6.00 0 1,0 -12.00,0Z" />
+    <path android:fillColor="#CCFFE58A" android:pathData="M181.50,8.50a3.00,3.00 0 1,0 6.00,0a3.00,3.00 0 1,0 -6.00,0Z" />
+    <path android:fillColor="#F2FFFFFF" android:pathData="M17.00,50.00a13.00,5.00 0 1,0 26.00,0a13.00,5.00 0 1,0 -26.00,0ZM20.50,47.00a5.50,5.50 0 1,0 11.00,0a5.50,5.50 0 1,0 -11.00,0ZM27.00,45.00a7.00,7.00 0 1,0 14.00,0a7.00,7.00 0 1,0 -14.00,0ZM35.50,49.00a4.50,4.50 0 1,0 9.00,0a4.50,4.50 0 1,0 -9.00,0Z" />
+    <path android:fillColor="#D9FFFFFF" android:pathData="M86.25,15.00a9.75,3.75 0 1,0 19.50,0a9.75,3.75 0 1,0 -19.50,0ZM88.88,12.75a4.12,4.12 0 1,0 8.25,0a4.12,4.12 0 1,0 -8.25,0ZM93.75,11.25a5.25,5.25 0 1,0 10.50,0a5.25,5.25 0 1,0 -10.50,0ZM100.12,14.25a3.38,3.38 0 1,0 6.75,0a3.38,3.38 0 1,0 -6.75,0Z" />
+    <path android:fillColor="#D9FFFFFF" android:pathData="M142.85,54.20a7.15,2.75 0 1,0 14.30,0a7.15,2.75 0 1,0 -14.30,0ZM144.78,52.55a3.03,3.03 0 1,0 6.05,0a3.03,3.03 0 1,0 -6.05,0ZM148.35,51.45a3.85,3.85 0 1,0 7.70,0a3.85,3.85 0 1,0 -7.70,0ZM153.03,53.65a2.48,2.48 0 1,0 4.95,0a2.48,2.48 0 1,0 -4.95,0Z" />
+</vector>

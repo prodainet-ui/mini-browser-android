@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Весенний: кнопка — капсула с цветным градиентом и светлой кромкой -->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="#44FFFFFF">
+    <item>
+        <shape android:shape="rectangle">
+            <gradient android:angle="270" android:startColor="#F78FB3" android:centerColor="#E0608F" android:endColor="#C93D70" />
+            <stroke android:width="1dp" android:color="#FFD6E5" />
+            <corners android:radius="20dp" />
+        </shape>
+    </item>
+</ripple>

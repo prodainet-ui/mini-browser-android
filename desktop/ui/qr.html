@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src data:; style-src 'self'; script-src 'self'">
+  <title>QR-код страницы</title>
+  <link rel="stylesheet" href="qr.css">
+</head>
+<body>
+  <main>
+    <h1 id="title">QR-код страницы</h1>
+    <p class="hint">Наведите камеру телефона, чтобы открыть эту страницу на нём</p>
+    <div class="code"><img id="code" alt="QR-код ссылки на страницу"></div>
+    <p id="url" class="url"></p>
+    <div class="row">
+      <button id="copy-link">Копировать ссылку</button>
+      <button id="copy-image">Копировать картинку</button>
+    </div>
+    <div class="row">
+      <button id="save">Сохранить картинку…</button>
+      <button id="close" class="primary">Готово</button>
+    </div>
+    <p id="done" class="done" aria-live="polite"></p>
+  </main>
+  <script src="qr-page.js"></script>
+</body>
+</html>
