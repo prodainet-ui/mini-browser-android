@@ -1845,19 +1845,27 @@ public class MainActivity extends Activity {
     private void renderDownloads() {
         if (downloadsList == null) return;
         downloadsList.removeAllViews();
-        DownloadManager.Query q = new DownloadManager.Query();
-        q.orderBy(DownloadManager.COLUMN_LAST_MODIFIED_TIMESTAMP, DownloadManager.Query.ORDER_DESCENDING);
+        // Свежие загрузки — сверху (сортируем сами: сортировка в запросе загрузчика закрыта для приложений)
+        List<Object[]> rows = new ArrayList<>();
         int shown = 0;
-        try (android.database.Cursor c = dm().query(q)) {
-            while (c != null && c.moveToNext() && shown < 60) {
-                long id = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID));
-                String title = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE));
-                String uri = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_URI));
-                String mime = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE));
-                int status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
-                long done = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
-                long total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
-                downloadsList.addView(downloadRow(id, title == null ? "Файл" : title, uri, mime, status, done, total));
+        try (android.database.Cursor c = dm().query(new DownloadManager.Query())) {
+            while (c != null && c.moveToNext()) {
+                rows.add(new Object[]{
+                        c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_LAST_MODIFIED_TIMESTAMP)),
+                        c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)),
+                        c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE)),
+                        c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_URI)),
+                        c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE)),
+                        c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)),
+                        c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)),
+                        c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))});
+            }
+            rows.sort((a, b) -> Long.compare((Long) b[0], (Long) a[0]));
+            for (Object[] r : rows) {
+                if (shown >= 60) break;
+                String title = (String) r[2];
+                downloadsList.addView(downloadRow((Long) r[1], title == null ? "Файл" : title, (String) r[3], (String) r[4],
+                        (Integer) r[5], (Long) r[6], (Long) r[7]));
                 shown++;
             }
         } catch (RuntimeException e) {
@@ -2122,18 +2130,6 @@ public class MainActivity extends Activity {
         store.setAdblock(adblockOn);
         if (current != null && current.pendingUrl == null) current.view.reload();
         toast(adblockOn ? "Блокировка рекламы включена" : "Блокировка рекламы выключена");
-    }
-
-    private String readAsset(String name) {
-        try (java.io.InputStream in = getAssets().open(name)) {
-            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-            return out.toString("UTF-8");
-        } catch (Exception e) {
-            return "";
-        }
     }
 
     // ───── Тёмные сайты: светлые страницы становятся тёмными (уже тёмные не трогаем) ─────
