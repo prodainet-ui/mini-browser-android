@@ -111,7 +111,21 @@ public class MainActivity extends Activity {
         boolean audible;              // на странице играет видео или звук
         String pageLang = "";         // язык страницы (атрибут lang) — для кнопки перевода
         boolean darkApplied;          // страница перекрашена в тёмную
+        int groupId;                  // группа вкладок (0 — без группы)
     }
+
+    /** Группа вкладок: цветная подпись в списке вкладок, вкладки группы стоят подряд. */
+    static final class Group {
+        int id;
+        String name = "";
+        int color;
+        boolean collapsed;
+    }
+
+    static final String[] GROUP_COLOR_NAMES = {"Синий", "Красный", "Жёлтый", "Зелёный", "Розовый", "Фиолетовый", "Бирюзовый", "Оранжевый", "Серый"};
+    static final int[] GROUP_COLORS = {0xFF1A73E8, 0xFFD93025, 0xFFE8A600, 0xFF188038, 0xFFD01884, 0xFF9334E6, 0xFF007B83, 0xFFFA7B17, 0xFF5F6368};
+    private final java.util.LinkedHashMap<Integer, Group> groups = new java.util.LinkedHashMap<>();
+    private int nextGroupId = 1;
 
     static final String INCOGNITO_PROFILE = "incognito";
     private volatile boolean adblockOn = true;
@@ -469,10 +483,33 @@ public class MainActivity extends Activity {
                     if (i >= 0 && i < tabs.size()) tabs.get(i).pinned = true;
                 } catch (NumberFormatException ignored) { }
             }
+            SharedPreferences gp = getSharedPreferences("groups", MODE_PRIVATE);
+            try {
+                JSONArray ga = new JSONArray(gp.getString("groups", "[]"));
+                for (int k = 0; k < ga.length(); k++) {
+                    JSONObject o = ga.getJSONObject(k);
+                    Group g = new Group();
+                    g.id = o.getInt("id");
+                    g.name = o.optString("name", "");
+                    g.color = o.optInt("color", GROUP_COLORS[0]);
+                    g.collapsed = o.optBoolean("collapsed", false);
+                    if (g.id > 0) { groups.put(g.id, g); nextGroupId = Math.max(nextGroupId, g.id + 1); }
+                }
+            } catch (org.json.JSONException ignored) { }
+            String[] tg = gp.getString("tabs", "").split(",");
+            for (int k = 0; k < tg.length && k < tabs.size(); k++) {
+                try {
+                    int gid = Integer.parseInt(tg[k].trim());
+                    if (groups.containsKey(gid) && !tabs.get(k).pinned) tabs.get(k).groupId = gid;
+                } catch (NumberFormatException ignored) { }
+            }
+            for (Integer gid : new ArrayList<>(groups.keySet())) dropEmptyGroup(gid);
             // закреплённые всегда в начале списка (порядок между собой сохраняется)
-            List<Tab> ordered = new ArrayList<>();
-            for (Tab t : tabs) if (t.pinned) ordered.add(t);
-            for (Tab t : tabs) if (!t.pinned) ordered.add(t);
+            List<Tab> before = new ArrayList<>(tabs);
+            normalizeOrder();
+            List<Tab> ordered = new ArrayList<>(tabs);
+            tabs.clear();
+            tabs.addAll(before);
             boolean reordered = !ordered.equals(tabs);
             SharedPreferences sp = getSharedPreferences("split", MODE_PRIVATE);
             int a = sp.getInt("a", -1), b = sp.getInt("b", -1);
@@ -521,6 +558,7 @@ public class MainActivity extends Activity {
         List<String> urls = new ArrayList<>();
         int active = 0, savedA = -1, savedB = -1;
         StringBuilder pins = new StringBuilder();
+        StringBuilder tabGroups = new StringBuilder();
         for (Tab t : tabs) {
             if (t.incognito) continue;
             String u = t.pendingUrl != null ? t.pendingUrl : t.view.getUrl();
@@ -529,10 +567,19 @@ public class MainActivity extends Activity {
             if (t == splitA) savedA = urls.size();
             if (t == splitB) savedB = urls.size();
             if (t.pinned) pins.append(pins.length() > 0 ? "," : "").append(urls.size());
+            tabGroups.append(tabGroups.length() > 0 ? "," : "").append(t.groupId);
             urls.add(isStart(u) ? "start" : u);
         }
         store.saveSession(urls, active);
         getSharedPreferences("pins", MODE_PRIVATE).edit().putString("list", pins.toString()).apply();
+        JSONArray groupsJson = new JSONArray();
+        for (Group g : groups.values()) {
+            try {
+                groupsJson.put(new JSONObject().put("id", g.id).put("name", g.name).put("color", g.color).put("collapsed", g.collapsed));
+            } catch (org.json.JSONException ignored) { }
+        }
+        getSharedPreferences("groups", MODE_PRIVATE).edit()
+                .putString("groups", groupsJson.toString()).putString("tabs", tabGroups.toString()).apply();
         getSharedPreferences("split", MODE_PRIVATE).edit()
                 .putInt("a", savedB >= 0 ? savedA : -1).putInt("b", savedA >= 0 ? savedB : -1).apply();
         store.save();
@@ -574,6 +621,8 @@ public class MainActivity extends Activity {
         tab.view.onResume();
         tab.lastActive = System.currentTimeMillis();
         current = tab;
+        Group tg = groups.get(tab.groupId);
+        if (tg != null) tg.collapsed = false;
         Tab partner = splitPartner(tab);
         if (partner != null) {
             partner.view.onResume();
@@ -591,6 +640,7 @@ public class MainActivity extends Activity {
         Tab partner = splitPartner(tab);
         if (partner != null) { splitA = null; splitB = null; }   // вторая страница остаётся обычной вкладкой
         tabs.remove(index);
+        dropEmptyGroup(tab.groupId);
         if (tab.speaking) speechGone(tab);
         tab.closed = true;
         detach(tab.view);
@@ -637,9 +687,221 @@ public class MainActivity extends Activity {
         tabs.remove(tab);
         int pins = pinnedCount();
         tab.pinned = on;
+        if (on && tab.groupId != 0) { int gid = tab.groupId; tab.groupId = 0; dropEmptyGroup(gid); }
         tabs.add(pins, tab);    // закреплённая — в конец закреплённых, открепленная — сразу после них
         toast(on ? "Вкладка закреплена" : "Вкладка откреплена");
         if (tabsOverlay.getVisibility() == View.VISIBLE) renderTabs();
+    }
+
+    // ───── Группы вкладок ─────
+
+    /** Закреплённые — первыми, вкладки одной группы — подряд, с места первой из них. */
+    private void normalizeOrder() {
+        List<Tab> ordered = new ArrayList<>();
+        for (Tab t : tabs) if (t.pinned) ordered.add(t);
+        java.util.Set<Integer> placed = new java.util.HashSet<>();
+        for (Tab t : tabs) {
+            if (t.pinned) continue;
+            if (t.groupId == 0) { ordered.add(t); continue; }
+            if (!placed.add(t.groupId)) continue;
+            for (Tab x : tabs) if (!x.pinned && x.groupId == t.groupId) ordered.add(x);
+        }
+        tabs.clear();
+        tabs.addAll(ordered);
+    }
+
+    private void dropEmptyGroup(int gid) {
+        if (gid == 0) return;
+        for (Tab t : tabs) if (t.groupId == gid) return;
+        groups.remove(gid);
+    }
+
+    private String groupLabel(Group g) {
+        return g.name.isEmpty() ? "Группа (" + GROUP_COLOR_NAMES[colorIndex(g.color)].toLowerCase(Locale.ROOT) + ")" : g.name;
+    }
+
+    private static int colorIndex(int color) {
+        for (int i = 0; i < GROUP_COLORS.length; i++) if (GROUP_COLORS[i] == color) return i;
+        return 0;
+    }
+
+    private void addToNewGroup(Tab tab) {
+        if (tab == null || tab.incognito) return;
+        if (tab.pinned) setPinned(tab, false);
+        java.util.Set<Integer> used = new java.util.HashSet<>();
+        for (Group x : groups.values()) used.add(x.color);
+        Group g = new Group();
+        g.id = nextGroupId++;
+        g.color = GROUP_COLORS[groups.size() % GROUP_COLORS.length];
+        for (int c : GROUP_COLORS) if (!used.contains(c)) { g.color = c; break; }
+        groups.put(g.id, g);
+        int old = tab.groupId;
+        tab.groupId = g.id;
+        dropEmptyGroup(old);
+        normalizeOrder();
+        renameGroup(g);
+        if (tabsOverlay.getVisibility() == View.VISIBLE) renderTabs();
+    }
+
+    private void addToGroup(Tab tab, Group g) {
+        if (tab == null || tab.incognito || g == null) return;
+        if (tab.pinned) setPinned(tab, false);
+        int old = tab.groupId;
+        tab.groupId = g.id;
+        dropEmptyGroup(old);
+        tabs.remove(tab);
+        int last = -1;
+        for (int i = 0; i < tabs.size(); i++) if (tabs.get(i).groupId == g.id) last = i;
+        tabs.add(last >= 0 ? last + 1 : tabs.size(), tab);   // в конец своей группы
+        normalizeOrder();
+        if (tabsOverlay.getVisibility() == View.VISIBLE) renderTabs();
+    }
+
+    private void leaveGroup(Tab tab) {
+        if (tab == null || tab.groupId == 0) return;
+        int gid = tab.groupId;
+        tabs.remove(tab);
+        int last = -1;
+        for (int i = 0; i < tabs.size(); i++) if (tabs.get(i).groupId == gid) last = i;
+        tab.groupId = 0;
+        tabs.add(last >= 0 ? last + 1 : tabs.size(), tab);   // сразу за группой
+        dropEmptyGroup(gid);
+        normalizeOrder();
+        if (tabsOverlay.getVisibility() == View.VISIBLE) renderTabs();
+    }
+
+    private void renameGroup(Group g) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setText(g.name);
+        input.setHint("Например: Работа");
+        input.setSelectAllOnFocus(true);
+        FrameLayout box = new FrameLayout(this);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        box.addView(input);
+        new AlertDialog.Builder(this)
+                .setTitle("Название группы")
+                .setView(box)
+                .setPositiveButton("Готово", (d, w) -> {
+                    String name = input.getText().toString().trim();
+                    g.name = name.length() > 40 ? name.substring(0, 40) : name;
+                    if (tabsOverlay.getVisibility() == View.VISIBLE) renderTabs();
+                })
+                .setNegativeButton("Без названия", null)
+                .show();
+    }
+
+    private void chooseGroupColor(Group g) {
+        new AlertDialog.Builder(this)
+                .setTitle("Цвет группы")
+                .setSingleChoiceItems(GROUP_COLOR_NAMES, colorIndex(g.color), (d, which) -> {
+                    g.color = GROUP_COLORS[which];
+                    d.dismiss();
+                    if (tabsOverlay.getVisibility() == View.VISIBLE) renderTabs();
+                })
+                .show();
+    }
+
+    private void groupMenu(Group g) {
+        int count = 0;
+        for (Tab t : tabs) if (t.groupId == g.id) count++;
+        final int n = count;
+        String[] items = {"Переименовать", "Цвет", "Новая вкладка в группе", "Разгруппировать", "Закрыть группу (вкладок: " + n + ")"};
+        new AlertDialog.Builder(this)
+                .setTitle(groupLabel(g))
+                .setItems(items, (d, which) -> {
+                    switch (which) {
+                        case 0: renameGroup(g); break;
+                        case 1: chooseGroupColor(g); break;
+                        case 2: {
+                            hideTabs();
+                            g.collapsed = false;
+                            Tab t = newTab(START_URL, true);
+                            t.groupId = g.id;
+                            normalizeOrder();
+                            break;
+                        }
+                        case 3:
+                            for (Tab t : tabs) if (t.groupId == g.id) t.groupId = 0;
+                            groups.remove(g.id);
+                            renderTabs();
+                            break;
+                        default: {
+                            List<Tab> close = new ArrayList<>();
+                            for (Tab t : tabs) if (t.groupId == g.id) close.add(t);
+                            for (Tab t : close) closeTab(t);
+                            groups.remove(g.id);
+                            if (tabsOverlay.getVisibility() == View.VISIBLE) renderTabs();
+                        }
+                    }
+                })
+                .show();
+    }
+
+    private View groupHeader(Group g) {
+        int count = 0;
+        for (Tab t : tabs) if (t.groupId == g.id) count++;
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(6), dp(2), dp(6), dp(8));
+        TextView chip = new TextView(this);
+        chip.setText(groupLabel(g) + (g.collapsed ? "  ·  " + count : ""));
+        chip.setTextColor(0xFFFFFFFF);
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        chip.setTypeface(Typeface.DEFAULT_BOLD);
+        chip.setSingleLine(true);
+        chip.setEllipsize(TextUtils.TruncateAt.END);
+        chip.setPadding(dp(12), dp(5), dp(12), dp(5));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(14));
+        bg.setColor(g.color);
+        chip.setBackground(bg);
+        row.addView(chip, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView hint = new TextView(this);
+        hint.setText(g.collapsed ? "Свёрнута — нажмите, чтобы развернуть" : "Вкладок: " + count);
+        hint.setTextColor(themeColor(R.attr.gbMuted));
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        hint.setPadding(dp(10), 0, 0, 0);
+        row.addView(hint);
+        row.setOnClickListener(v -> { g.collapsed = !g.collapsed; renderTabs(); });
+        row.setOnLongClickListener(v -> { groupMenu(g); return true; });
+        row.setContentDescription("Группа " + groupLabel(g) + ". Нажмите, чтобы свернуть или развернуть, долгое нажатие — меню");
+        return row;
+    }
+
+    private void tabMenu(Tab t) {
+        List<String> labels = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        if (t != current && current != null) {
+            labels.add("Открыть рядом с текущей");
+            actions.add(() -> { hideTabs(); openSplit(t); });
+        }
+        if (!t.incognito) {
+            labels.add("Добавить в новую группу");
+            actions.add(() -> addToNewGroup(t));
+            for (Group g : new ArrayList<>(groups.values())) {
+                if (g.id == t.groupId) continue;
+                labels.add("Добавить в группу «" + groupLabel(g) + "»");
+                actions.add(() -> addToGroup(t, g));
+            }
+        }
+        if (t.groupId != 0) {
+            labels.add("Убрать из группы");
+            actions.add(() -> leaveGroup(t));
+        }
+        if (!t.incognito) {
+            labels.add(t.pinned ? "Открепить вкладку" : "Закрепить вкладку");
+            actions.add(() -> setPinned(t, !t.pinned));
+        }
+        if (!t.pinned) {
+            labels.add("Закрыть вкладку");
+            actions.add(() -> closeTab(t));
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(t.title)
+                .setItems(labels.toArray(new String[0]), (d, which) -> actions.get(which).run())
+                .show();
     }
 
     // ───── Звук вкладки ─────
@@ -833,7 +1095,12 @@ public class MainActivity extends Activity {
     private void renderTabs() {
         tabsTitle.setText("Вкладки: " + tabs.size());
         tabsList.removeAllViews();
+        int lastGroup = 0;
         for (Tab t : tabs) {
+            Group g = groups.get(t.groupId);
+            if (g != null && t.groupId != lastGroup) tabsList.addView(groupHeader(g));
+            lastGroup = t.groupId;
+            if (g != null && g.collapsed && t != current) continue;   // свёрнутая группа: видна только текущая вкладка
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
@@ -844,6 +1111,7 @@ public class MainActivity extends Activity {
                     ? withAlpha(themeColor(R.attr.gbTabActive), isDark() ? 0xB3 : 0xD9)
                     : getColor(R.color.tab_card_glass));
             bg.setStroke(dp(1), getColor(R.color.glass_edge));
+            if (g != null) bg.setStroke(dp(2), withAlpha(g.color, 0xB3));   // рамка цвета группы
             if (t == current) bg.setStroke(dp(2), themeColor(R.attr.gbAccent));
             row.setBackground(bg);
             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
@@ -915,10 +1183,9 @@ public class MainActivity extends Activity {
 
             row.setOnClickListener(v -> { selectTab(t); hideTabs(); });
             // Долгое нажатие — открыть эту вкладку рядом с текущей
+            // Долгое нажатие — меню вкладки: рядом, группы, закрепление
             row.setOnLongClickListener(v -> {
-                if (t == current || current == null) return false;
-                hideTabs();
-                openSplit(t);
+                tabMenu(t);
                 return true;
             });
             tabsList.addView(row, rowLp);
@@ -1123,6 +1390,8 @@ public class MainActivity extends Activity {
         public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, Message resultMsg) {
             if (!isUserGesture) return false; // блокируем всплывающие окна без нажатия пользователя
             Tab t = newTab(null, true);
+            Tab opener = tabOf(view);
+            if (opener != null && groups.containsKey(opener.groupId)) { t.groupId = opener.groupId; normalizeOrder(); }
             WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
             transport.setWebView(t.view);
             resultMsg.sendToTarget();
@@ -1421,7 +1690,7 @@ public class MainActivity extends Activity {
                 case M_BOOKMARK: toggleBookmark(); break;
                 case M_BOOKMARKS: showBookmarks(); break;
                 case M_HISTORY: showHistory(); break;
-                case M_DOWNLOADS: openDownloads(); break;
+                case M_DOWNLOADS: showDownloads(); break;
                 case M_FIND: openFind(); break;
                 case M_READER: toggleReader(); break;
                 case M_SPEAK: toggleSpeak(); break;
@@ -1529,6 +1798,175 @@ public class MainActivity extends Activity {
             if (current != null) load(current, items.get(pos).optString("url"));
         });
         dialog.show();
+    }
+
+    // ───── Менеджер загрузок: список загрузок браузера с прогрессом, паузой и повтором ─────
+    // Скачивает системный загрузчик Android (работает и при закрытом браузере). Пауза — через его
+    // поле «control»: штатной кнопки паузы у загрузчика нет, на части телефонов она может не сработать.
+
+    private AlertDialog downloadsDialog;
+    private LinearLayout downloadsList;
+    private final Runnable downloadsTick = new Runnable() {
+        @Override public void run() {
+            if (downloadsDialog == null || !downloadsDialog.isShowing()) return;
+            renderDownloads();
+            idleHandler.postDelayed(this, 1000);
+        }
+    };
+
+    private DownloadManager dm() {
+        return (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+    }
+
+    private void showDownloads() {
+        downloadsList = new LinearLayout(this);
+        downloadsList.setOrientation(LinearLayout.VERTICAL);
+        downloadsList.setPadding(dp(16), dp(4), dp(16), dp(4));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(downloadsList);
+        downloadsDialog = new AlertDialog.Builder(this)
+                .setTitle("Загрузки")
+                .setView(scroll)
+                .setPositiveButton("Готово", null)
+                .setNeutralButton("Папка «Загрузки»", (d, w) -> openDownloads())
+                .create();
+        downloadsDialog.setOnDismissListener(d -> idleHandler.removeCallbacks(downloadsTick));
+        downloadsDialog.show();
+        renderDownloads();
+        idleHandler.postDelayed(downloadsTick, 1000);
+    }
+
+    private static String size(long n) {
+        if (n >= 1073741824L) return String.format(Locale.ROOT, "%.2f ГБ", n / 1073741824.0).replace('.', ',');
+        if (n >= 1048576L) return String.format(Locale.ROOT, "%.1f МБ", n / 1048576.0).replace('.', ',');
+        return Math.max(1, Math.round(n / 1024.0)) + " КБ";
+    }
+
+    private void renderDownloads() {
+        if (downloadsList == null) return;
+        downloadsList.removeAllViews();
+        DownloadManager.Query q = new DownloadManager.Query();
+        q.orderBy(DownloadManager.COLUMN_LAST_MODIFIED_TIMESTAMP, DownloadManager.Query.ORDER_DESCENDING);
+        int shown = 0;
+        try (android.database.Cursor c = dm().query(q)) {
+            while (c != null && c.moveToNext() && shown < 60) {
+                long id = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_ID));
+                String title = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TITLE));
+                String uri = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_URI));
+                String mime = c.getString(c.getColumnIndexOrThrow(DownloadManager.COLUMN_MEDIA_TYPE));
+                int status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
+                long done = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+                long total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+                downloadsList.addView(downloadRow(id, title == null ? "Файл" : title, uri, mime, status, done, total));
+                shown++;
+            }
+        } catch (RuntimeException e) {
+            shown = -1;
+        }
+        if (shown <= 0) {
+            TextView empty = new TextView(this);
+            empty.setText(shown < 0 ? "Не удалось прочитать список загрузок." : "Загрузок пока нет. Скачанные файлы появятся здесь.");
+            empty.setTextColor(themeColor(R.attr.gbMuted));
+            empty.setPadding(0, dp(12), 0, dp(12));
+            downloadsList.addView(empty);
+        }
+    }
+
+    private View downloadRow(long id, String title, String uri, String mime, int status, long done, long total) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(0, dp(10), 0, dp(10));
+        TextView name = new TextView(this);
+        name.setText(title);
+        name.setSingleLine(true);
+        name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        name.setTextColor(themeColor(R.attr.gbText));
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        row.addView(name);
+
+        boolean running = status == DownloadManager.STATUS_RUNNING || status == DownloadManager.STATUS_PENDING;
+        boolean paused = status == DownloadManager.STATUS_PAUSED;
+        String amount = size(done) + (total > 0 ? " из " + size(total) : "");
+        String sub;
+        if (status == DownloadManager.STATUS_SUCCESSFUL) sub = "Готово · " + size(total > 0 ? total : done);
+        else if (status == DownloadManager.STATUS_FAILED) sub = "Не удалось скачать";
+        else if (paused) sub = "Пауза · " + amount;
+        else if (status == DownloadManager.STATUS_PENDING) sub = "В очереди";
+        else sub = amount;
+        String host = uri == null ? null : hostOf(uri);
+        TextView info = new TextView(this);
+        info.setText(host == null ? sub : sub + " · " + host);
+        info.setSingleLine(true);
+        info.setEllipsize(TextUtils.TruncateAt.END);
+        info.setTextColor(themeColor(R.attr.gbMuted));
+        info.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        row.addView(info);
+
+        if (running || paused) {
+            ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setIndeterminate(total <= 0);
+            bar.setMax(1000);
+            if (total > 0) bar.setProgress((int) (done * 1000 / total));
+            bar.setProgressTintList(ColorStateList.valueOf(themeColor(R.attr.gbAccent)));
+            row.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(10)));
+        }
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        if (running && status == DownloadManager.STATUS_RUNNING) buttons.addView(dlButton("Пауза", () -> setDownloadPaused(id, true)));
+        if (paused) buttons.addView(dlButton("Продолжить", () -> setDownloadPaused(id, false)));
+        if (running || paused) buttons.addView(dlButton("Отменить", () -> { dm().remove(id); renderDownloads(); }));
+        if (status == DownloadManager.STATUS_SUCCESSFUL) buttons.addView(dlButton("Открыть", () -> openDownloaded(id)));
+        if (status == DownloadManager.STATUS_FAILED && uri != null && uri.startsWith("http") && current != null) {
+            buttons.addView(dlButton("Скачать снова", () -> {
+                dm().remove(id);
+                download(uri, userAgent(store.desktopMode()), null, mime, current);
+                renderDownloads();
+            }));
+            buttons.addView(dlButton("Убрать", () -> { dm().remove(id); renderDownloads(); }));
+        }
+        if (buttons.getChildCount() > 0) row.addView(buttons);
+        return row;
+    }
+
+    private TextView dlButton(String label, Runnable action) {
+        TextView b = new TextView(this);
+        b.setText(label);
+        b.setTextColor(themeColor(R.attr.gbAccent));
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setPadding(0, dp(8), dp(22), dp(4));
+        b.setMinHeight(dp(40));
+        b.setGravity(Gravity.CENTER_VERTICAL);
+        b.setOnClickListener(v -> action.run());
+        return b;
+    }
+
+    /** Пауза и продолжение: поле control у загрузки в системном загрузчике (1 — пауза, 0 — продолжить). */
+    private void setDownloadPaused(long id, boolean pause) {
+        int changed = 0;
+        try {
+            ContentValues v = new ContentValues();
+            v.put("control", pause ? 1 : 0);
+            changed = getContentResolver().update(android.content.ContentUris.withAppendedId(
+                    Uri.parse("content://downloads/my_downloads"), id), v, null, null);
+        } catch (RuntimeException ignored) { }
+        if (changed == 0) toast(pause ? "На этом телефоне загрузку нельзя поставить на паузу" : "Не удалось продолжить загрузку");
+        renderDownloads();
+    }
+
+    private void openDownloaded(long id) {
+        Uri file = dm().getUriForDownloadedFile(id);
+        if (file == null) { toast("Файл не найден — возможно, его удалили"); return; }
+        Intent view = new Intent(Intent.ACTION_VIEW);
+        view.setDataAndType(file, dm().getMimeTypeForDownloadedFile(id));
+        view.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(view);
+        } catch (ActivityNotFoundException e) {
+            toast("Нет приложения, чтобы открыть этот файл");
+        }
     }
 
     private void openDownloads() {
