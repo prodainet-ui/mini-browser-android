@@ -738,8 +738,7 @@ function wireTab(tab) {
   wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
     if (!isMainFrame) return;
     // Сайт сменил статью без перезагрузки (адрес изменился не только после #) — выходим из режима чтения
-    const page = u => String(u || '').split('#')[0];
-    if (page(url) !== page(tab.lastPageUrl)) {
+    if (readerPage(url) !== readerPage(tab.lastPageUrl)) {
       setTimeout(() => checkVideo(tab), 1500);
       if (tab.reader) closeReader(tab);
       if (tab.speaking) stopSpeak(tab);
@@ -1913,6 +1912,15 @@ const readerSource = name => { try { return fs.readFileSync(path.join(__dirname,
 const READERABLE_SRC = readerSource('Readability-readerable.js');
 const READER_OPEN_SRC = readerSource('Readability.js') + '\n;\n' + readerSource('reader-view.js');
 const isWebPage = url => /^https?:/i.test(url || '');
+// Google Документ: текст редактор рисует сам, режим чтения берёт его из простого вида документа
+const GOOGLE_DOC_RE = /^https:\/\/docs\.google\.com\/document\/(u\/\d+\/)?d\/[A-Za-z0-9_-]{20,}/;
+const isGoogleDoc = url => GOOGLE_DOC_RE.test(url || '');
+// «Та же ли это страница» для режима чтения: адрес без части после #. У Google Документа —
+// сам документ: редактор сам дописывает в адрес вкладку документа (?tab=…), это не новая страница.
+const readerPage = url => {
+  const m = String(url || '').match(GOOGLE_DOC_RE);
+  return m ? m[0] : String(url || '').split('#')[0];
+};
 
 function readerPrefs() {
   const r = settings.reader || {};
@@ -1936,15 +1944,20 @@ const runInReader = (tab, code, userGesture = false) => (tab.wc.isDestroyed()
 async function checkReaderable(tab) {
   if (tab.pendingUrl || tab.wc.isDestroyed() || !isWebPage(tab.wc.getURL()) || !READERABLE_SRC) return;
   const url = tab.wc.getURL();
+  if (isGoogleDoc(url)) {
+    if (!tab.readerable) { tab.readerable = true; if (tab.id === activeId) sendState(); }
+    return;
+  }
   const code = `(function(){var module;${READERABLE_SRC}\n;return isProbablyReaderable(document,{minContentLength:140,minScore:20});})()`;
   const yes = await runInReader(tab, code);
   if (tab.wc.isDestroyed() || tab.wc.getURL() !== url) return;
   if (tab.readerable !== !!yes) { tab.readerable = !!yes; if (tab.id === activeId) sendState(); }
 }
 
-async function openReader(tab) {
+async function openReader(tab, extra = {}) {
   if (!tab || tab.pendingUrl || tab.wc.isDestroyed() || !isWebPage(tab.wc.getURL()) || tab.reader) return;
-  const code = `(function(){var module;${READER_OPEN_SRC}\n;return window.__glassReader.open(${JSON.stringify(readerOptions())});})()`;
+  const opts = { ...readerOptions(), ...(extra.speakAfter ? { speakAfter: true } : {}) };
+  const code = `(function(){var module;${READER_OPEN_SRC}\n;return window.__glassReader.open(${JSON.stringify(opts)});})()`;
   const res = await runInReader(tab, code);
   tab.reader = !!(res && res.ok);
   if (tab.reader) tab.wc.focus();
@@ -2205,6 +2218,8 @@ function speakOptions() {
 
 async function startSpeak(tab = activeTab()) {
   if (!tab || tab.pendingUrl || tab.wc.isDestroyed() || !isWebPage(tab.wc.getURL()) || !SPEAK_SRC) return;
+  // Google Документ читается вслух из режима чтения: сначала открываем его, он сам попросит начать чтение
+  if (isGoogleDoc(tab.wc.getURL()) && !tab.reader) { openReader(tab, { speakAfter: true }); return; }
   // Голос можно включить только «по нажатию» — для страницы это нажатие пользователя
   const code = `(function(){${SPEAK_SRC}\n;return window.__glassSpeak.start(${JSON.stringify(speakOptions())});})()`;
   const res = await runInReader(tab, code, true);
