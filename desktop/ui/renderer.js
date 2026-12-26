@@ -267,12 +267,23 @@ function renderTabs() {
   });
   existing.forEach(el => el.remove());
 
-  // Узкие вкладки показывают только значок
-  requestAnimationFrame(() => {
-    for (const el of box.children) {
-      if (el.classList.contains('tab')) el.classList.toggle('narrow', !el.classList.contains('pinned') && el.getBoundingClientRect().width < 90);
-    }
+  requestAnimationFrame(updateNarrowTabs);
+}
+
+// Узкие вкладки показывают только значок, но только когда им правда не хватает места.
+// Ширина вкладки зависит от её содержимого: без названия вкладка сама сжимается до 52px.
+// Поэтому мерить её можно только без класса narrow, иначе вкладка, у которой название
+// на миг было пустым или коротким (YouTube при переходах), так и остаётся без названия.
+function updateNarrowTabs() {
+  const tabs = [...$('tabs').children].filter(el => el.classList.contains('tab') && !el.hidden);
+  tabs.forEach(el => el.classList.remove('narrow'));
+  const narrow = tabs.map(el => {
+    if (el.classList.contains('pinned') || el.getBoundingClientRect().width >= 90) return false;
+    const title = el.querySelector('.title');
+    // Сжата: название не помещается или содержимое вылезает за край вкладки
+    return title.scrollWidth > title.clientWidth + 1 || el.scrollWidth > el.clientWidth + 1;
   });
+  tabs.forEach((el, i) => el.classList.toggle('narrow', narrow[i]));
 }
 
 function createGroupChip(gid) {
