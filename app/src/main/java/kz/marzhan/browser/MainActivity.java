@@ -54,8 +54,11 @@ import android.webkit.WebStorage;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -137,6 +140,9 @@ public class MainActivity extends Activity {
     private Tab current;
     private Store store;
     private Updater updater;
+    private boolean switchingProfile;   // окно пересоздаётся в другом профиле: вкладки уже сохранены
+    private String webProfile;          // профиль WebView открытого профиля браузера (null — основной)
+    private final java.util.Set<String> toolbarHidden = new java.util.HashSet<>();
 
     private EditText address;
     private ProgressBar progress;
@@ -388,6 +394,8 @@ public class MainActivity extends Activity {
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bar));
         setContentView(R.layout.activity_main);
         applyThemeColors();
+        Profiles.emptyTrash(this);       // до создания вкладок: стираем профили, которые не удалось удалить сразу
+        webProfile = Profiles.webProfile(this);
         store = new Store(this);
         adblockOn = store.adblock();
         adAllowed = store.adAllowed();
@@ -419,6 +427,7 @@ public class MainActivity extends Activity {
         findBar = findViewById(R.id.findBar);
         findInput = findViewById(R.id.findInput);
         findCount = findViewById(R.id.findCount);
+        applyToolbar();
 
         address.setOnEditorActionListener((v, actionId, event) -> {
             boolean enter = event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER
@@ -477,13 +486,13 @@ public class MainActivity extends Activity {
                 if (!START_URL.equals(u)) t.title = u;
                 tabs.add(t);
             }
-            for (String p : getSharedPreferences("pins", MODE_PRIVATE).getString("list", "").split(",")) {
+            for (String p : getSharedPreferences(Profiles.prefsName(this, "pins"), MODE_PRIVATE).getString("list", "").split(",")) {
                 try {
                     int i = Integer.parseInt(p.trim());
                     if (i >= 0 && i < tabs.size()) tabs.get(i).pinned = true;
                 } catch (NumberFormatException ignored) { }
             }
-            SharedPreferences gp = getSharedPreferences("groups", MODE_PRIVATE);
+            SharedPreferences gp = getSharedPreferences(Profiles.prefsName(this, "groups"), MODE_PRIVATE);
             try {
                 JSONArray ga = new JSONArray(gp.getString("groups", "[]"));
                 for (int k = 0; k < ga.length(); k++) {
@@ -511,7 +520,7 @@ public class MainActivity extends Activity {
             tabs.clear();
             tabs.addAll(before);
             boolean reordered = !ordered.equals(tabs);
-            SharedPreferences sp = getSharedPreferences("split", MODE_PRIVATE);
+            SharedPreferences sp = getSharedPreferences(Profiles.prefsName(this, "split"), MODE_PRIVATE);
             int a = sp.getInt("a", -1), b = sp.getInt("b", -1);
             if (a >= 0 && b >= 0 && a != b && a < tabs.size() && b < tabs.size()) {
                 splitA = tabs.get(a);
@@ -555,6 +564,11 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        if (!switchingProfile) saveState();
+    }
+
+    /** Сохраняет вкладки, группы и закладки открытого профиля. */
+    private void saveState() {
         List<String> urls = new ArrayList<>();
         int active = 0, savedA = -1, savedB = -1;
         StringBuilder pins = new StringBuilder();
@@ -571,19 +585,19 @@ public class MainActivity extends Activity {
             urls.add(isStart(u) ? "start" : u);
         }
         store.saveSession(urls, active);
-        getSharedPreferences("pins", MODE_PRIVATE).edit().putString("list", pins.toString()).apply();
+        getSharedPreferences(Profiles.prefsName(this, "pins"), MODE_PRIVATE).edit().putString("list", pins.toString()).apply();
         JSONArray groupsJson = new JSONArray();
         for (Group g : groups.values()) {
             try {
                 groupsJson.put(new JSONObject().put("id", g.id).put("name", g.name).put("color", g.color).put("collapsed", g.collapsed));
             } catch (org.json.JSONException ignored) { }
         }
-        getSharedPreferences("groups", MODE_PRIVATE).edit()
+        getSharedPreferences(Profiles.prefsName(this, "groups"), MODE_PRIVATE).edit()
                 .putString("groups", groupsJson.toString()).putString("tabs", tabGroups.toString()).apply();
-        getSharedPreferences("split", MODE_PRIVATE).edit()
+        getSharedPreferences(Profiles.prefsName(this, "split"), MODE_PRIVATE).edit()
                 .putInt("a", savedB >= 0 ? savedA : -1).putInt("b", savedA >= 0 ? savedB : -1).apply();
         store.save();
-        CookieManager.getInstance().flush();
+        cookies(false).flush();
     }
 
     // ───────────────────────────── Вкладки ─────────────────────────────
@@ -1010,7 +1024,7 @@ public class MainActivity extends Activity {
     private void updateTranslateButton() {
         if (translateBtn == null || current == null) return;
         boolean translated = current.pendingUrl == null && isTranslated(current.view.getUrl());
-        boolean show = canTranslate(current) && (translated || foreignLang(current.pageLang));
+        boolean show = canTranslate(current) && (translated || foreignLang(current.pageLang)) && !toolbarHidden.contains("translate");
         translateBtn.setVisibility(show ? View.VISIBLE : View.GONE);
         translateBtn.setImageTintList(ColorStateList.valueOf(themeColor(translated ? R.attr.gbAccent : R.attr.gbIcon)));
         translateBtn.setContentDescription(translated ? "Показать оригинал" : "Перевести на русский");
@@ -1200,6 +1214,9 @@ public class MainActivity extends Activity {
         if (tab.incognito && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             ProfileStore.getInstance().getOrCreateProfile(INCOGNITO_PROFILE);
             WebViewCompat.setProfile(wv, INCOGNITO_PROFILE);   // свои cookie, кэш и хранилище
+        } else if (!tab.incognito && webProfile != null) {
+            ProfileStore.getInstance().getOrCreateProfile(webProfile);
+            WebViewCompat.setProfile(wv, webProfile);          // входы на сайты этого профиля
         }
         WebSettings s = wv.getSettings();
         s.setJavaScriptEnabled(true);
@@ -1514,10 +1531,7 @@ public class MainActivity extends Activity {
         try {
             DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
             if (mime != null) req.setMimeType(mime);
-            CookieManager cm = CookieManager.getInstance();
-            if (tab.incognito && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                cm = ProfileStore.getInstance().getOrCreateProfile(INCOGNITO_PROFILE).getCookieManager();
-            }
+            CookieManager cm = cookies(tab.incognito);
             String cookies = cm.getCookie(url);
             if (cookies != null) req.addRequestHeader("Cookie", cookies);
             req.addRequestHeader("User-Agent", ua);
@@ -1636,7 +1650,8 @@ public class MainActivity extends Activity {
             M_UPDATE = 13, M_PERF = 14,
             M_INCOG = 15, M_ADBLOCK = 16, M_AD_SITE = 17, M_COOKIE = 18, M_STYLE = 19, M_READER = 20,
             M_SPLIT = 21, M_SPLIT_SWAP = 22, M_SHOT = 23, M_SPEAK = 24,
-            M_PIN = 25, M_MUTE = 26, M_TRANSLATE = 27, M_QR = 28, M_DARK = 29, M_DARK_SITE = 30;
+            M_PIN = 25, M_MUTE = 26, M_TRANSLATE = 27, M_QR = 28, M_DARK = 29, M_DARK_SITE = 30,
+            M_PROFILE = 31, M_TOOLBAR = 32;
 
     private void showMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
@@ -1645,6 +1660,7 @@ public class MainActivity extends Activity {
         boolean web = url.startsWith("http");
         m.add(0, M_NEW_TAB, 0, "Новая вкладка");
         m.add(0, M_INCOG, 0, "Новая вкладка инкогнито");
+        m.add(0, M_PROFILE, 0, "Профиль: " + Profiles.currentProfile(this).name);
         m.add(0, M_BOOKMARK, 1, store.bookmarkIndex(url) >= 0 ? "Удалить из закладок" : "Добавить в закладки")
                 .setEnabled(web);
         m.add(0, M_BOOKMARKS, 2, "Закладки");
@@ -1681,6 +1697,7 @@ public class MainActivity extends Activity {
             m.add(0, M_AD_SITE, 6, "Блокировать на " + site).setCheckable(true).setChecked(!adAllowed.contains(site));
         m.add(0, M_COOKIE, 6, "Отклонять cookie автоматически").setCheckable(true).setChecked(store.cookieReject());
         m.add(0, M_STYLE, 7, "Стиль…");
+        m.add(0, M_TOOLBAR, 7, "Панель инструментов…");
         m.add(0, M_CLEAR, 8, "Очистить данные браузера");
         m.add(0, M_UPDATE, 9, "Проверить обновления");
         m.add(0, M_ABOUT, 9, "О программе");
@@ -1717,6 +1734,8 @@ public class MainActivity extends Activity {
                 case M_ABOUT: showAbout(); break;
                 case M_UPDATE: updater.check(true); break;
                 case M_STYLE: showStyle(); break;
+                case M_PROFILE: showProfiles(); break;
+                case M_TOOLBAR: showToolbarSettings(); break;
                 default: return false;
             }
             return true;
@@ -2116,6 +2135,380 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ───────────────────────────── Профили ─────────────────────────────
+
+    /** Cookie открытого профиля (или инкогнито). */
+    private CookieManager cookies(boolean incognito) {
+        if (incognito && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE))
+            return ProfileStore.getInstance().getOrCreateProfile(INCOGNITO_PROFILE).getCookieManager();
+        if (!incognito && webProfile != null)
+            return ProfileStore.getInstance().getOrCreateProfile(webProfile).getCookieManager();
+        return CookieManager.getInstance();
+    }
+
+    /** Круглый значок профиля с первой буквой имени. */
+    private TextView profileAvatar(Profiles.Profile p, int sizeDp) {
+        TextView av = new TextView(this);
+        av.setText(p.initial());
+        av.setTextColor(0xFFFFFFFF);
+        av.setTextSize(sizeDp * 0.42f);
+        av.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        av.setGravity(Gravity.CENTER);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        bg.setColor(p.color);
+        av.setBackground(bg);
+        av.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+        return av;
+    }
+
+    private void showProfiles() {
+        if (!Profiles.supported()) {
+            new AlertDialog.Builder(this).setTitle("Профили")
+                    .setMessage("Чтобы у каждого были свои входы на сайты, закладки и история, обновите "
+                            + "«Android System WebView» в Play Маркете и откройте браузер снова.")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
+        List<Profiles.Profile> list = Profiles.list(this);
+        String currentId = Profiles.current(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(8), dp(4), dp(8), dp(4));
+        TextView note = new TextView(this);
+        note.setText("У каждого профиля свои входы на сайты, закладки, история, вкладки и панель инструментов. Нажмите на профиль, чтобы открыть его.");
+        note.setTextColor(getColor(R.color.muted));
+        note.setPadding(dp(16), dp(4), dp(16), dp(8));
+        box.addView(note);
+        final AlertDialog[] dialog = new AlertDialog[1];
+        for (Profiles.Profile p : list) {
+            boolean isCurrent = p.id.equals(currentId);
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(16), dp(10), dp(4), dp(10));
+            row.setBackgroundResource(R.drawable.round_ripple);
+            row.addView(profileAvatar(p, 36));
+            LinearLayout texts = new LinearLayout(this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.setPadding(dp(14), 0, dp(8), 0);
+            TextView name = new TextView(this);
+            name.setText(p.name);
+            name.setTextSize(16);
+            name.setTextColor(getColor(R.color.text));
+            name.setSingleLine(true);
+            name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            TextView sub = new TextView(this);
+            sub.setText(isCurrent ? "Открыт сейчас" : Profiles.DEFAULT.equals(p.id) ? "Основной профиль" : "Свои входы, закладки и история");
+            sub.setTextSize(12);
+            sub.setTextColor(isCurrent ? themeColor(R.attr.gbAccent) : getColor(R.color.muted));
+            texts.addView(name);
+            texts.addView(sub);
+            row.addView(texts, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            ImageButton more = new ImageButton(this);
+            more.setImageResource(R.drawable.ic_menu);
+            more.setBackgroundResource(R.drawable.round_ripple);
+            more.setContentDescription("Изменить профиль");
+            more.setOnClickListener(v -> profileActions(p, isCurrent, dialog[0]));
+            row.addView(more, new LinearLayout.LayoutParams(dp(44), dp(44)));
+            row.setOnClickListener(v -> {
+                if (isCurrent) return;
+                dialog[0].dismiss();
+                switchProfile(p.id);
+            });
+            row.setOnLongClickListener(v -> { profileActions(p, isCurrent, dialog[0]); return true; });
+            box.addView(row);
+        }
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Профили").setView(scroll)
+                .setNegativeButton("Закрыть", null);
+        if (list.size() < Profiles.MAX) b.setPositiveButton("Новый профиль", (d, w) -> editProfile(null));
+        dialog[0] = b.show();
+    }
+
+    private void profileActions(Profiles.Profile p, boolean isCurrent, AlertDialog parent) {
+        boolean canDelete = !isCurrent && !Profiles.DEFAULT.equals(p.id);
+        String[] items = canDelete ? new String[]{"Имя и цвет", "Удалить профиль"} : new String[]{"Имя и цвет"};
+        new AlertDialog.Builder(this).setTitle(p.name)
+                .setItems(items, (d, which) -> {
+                    if (parent != null) parent.dismiss();
+                    if (which == 0) editProfile(p);
+                    else confirmDeleteProfile(p);
+                })
+                .show();
+        if (!canDelete && !Profiles.DEFAULT.equals(p.id) && isCurrent)
+            toast("Открытый профиль удалить нельзя: сначала откройте другой");
+    }
+
+    /** Новый профиль (p == null) или изменение имени и цвета. */
+    private void editProfile(Profiles.Profile p) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(8), dp(20), 0);
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("Имя, например: Арлан");
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(30)});
+        if (p != null) { input.setText(p.name); input.setSelectAllOnFocus(true); }
+        box.addView(input);
+        final int[] color = {p != null ? p.color : firstFreeProfileColor()};
+        LinearLayout colors = new LinearLayout(this);
+        colors.setOrientation(LinearLayout.HORIZONTAL);
+        colors.setPadding(0, dp(12), 0, dp(4));
+        Runnable[] paint = new Runnable[1];
+        paint[0] = () -> {
+            colors.removeAllViews();
+            for (int i = 0; i < Profiles.COLORS.length; i++) {
+                int c = Profiles.COLORS[i];
+                View dot = new View(this);
+                android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+                bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                bg.setColor(c);
+                if (c == color[0]) bg.setStroke(dp(3), themeColor(R.attr.gbBar));
+                dot.setBackground(bg);
+                dot.setContentDescription(Profiles.COLOR_NAMES[i] + (c == color[0] ? ", выбран" : ""));
+                dot.setOnClickListener(v -> { color[0] = c; paint[0].run(); });
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(28), dp(28));
+                lp.setMarginEnd(dp(6));
+                if (c == color[0]) {
+                    FrameLayout ring = new FrameLayout(this);
+                    android.graphics.drawable.GradientDrawable rb = new android.graphics.drawable.GradientDrawable();
+                    rb.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                    rb.setColor(c);
+                    ring.setBackground(rb);
+                    ring.setPadding(dp(2), dp(2), dp(2), dp(2));
+                    ring.addView(dot, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                    colors.addView(ring, lp);
+                } else colors.addView(dot, lp);
+            }
+        };
+        paint[0].run();
+        HorizontalScrollView hs = new HorizontalScrollView(this);
+        hs.addView(colors);
+        box.addView(hs);
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+                .setTitle(p == null ? "Новый профиль" : "Имя и цвет")
+                .setView(box)
+                .setNegativeButton("Отмена", null);
+        if (p == null) {
+            b.setPositiveButton("Создать и открыть", null);
+            b.setNeutralButton("Только создать", null);
+        } else b.setPositiveButton("Сохранить", null);
+        AlertDialog d = b.show();
+        View.OnClickListener done = v -> {
+            String name = Profiles.clean(input.getText().toString());
+            if (name.isEmpty()) { input.setError("Введите имя"); return; }
+            d.dismiss();
+            if (p != null) {
+                Profiles.update(this, p.id, name, color[0]);
+                toast("Профиль сохранён");
+                return;
+            }
+            String id = Profiles.add(this, name, color[0]);
+            if (id == null) { toast("Больше профилей добавить нельзя"); return; }
+            if (v == d.getButton(AlertDialog.BUTTON_POSITIVE)) switchProfile(id);
+            else toast("Профиль «" + name + "» создан");
+        };
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(done);
+        if (p == null) d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(done);
+    }
+
+    private int firstFreeProfileColor() {
+        List<Profiles.Profile> list = Profiles.list(this);
+        for (int c : Profiles.COLORS) {
+            boolean used = false;
+            for (Profiles.Profile p : list) used |= p.color == c;
+            if (!used) return c;
+        }
+        return Profiles.COLORS[0];
+    }
+
+    private void confirmDeleteProfile(Profiles.Profile p) {
+        new AlertDialog.Builder(this)
+                .setTitle("Удалить профиль «" + p.name + "»?")
+                .setMessage("Входы на сайты, закладки, история и вкладки этого профиля будут стёрты. Отменить это нельзя.")
+                .setPositiveButton("Удалить", (d, w) -> {
+                    if (Profiles.delete(this, p.id)) toast("Профиль «" + p.name + "» удалён");
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    /** Открывает другой профиль: сохраняет вкладки этого и пересоздаёт окно. */
+    private void switchProfile(String id) {
+        boolean incog = false;
+        for (Tab t : tabs) incog |= t.incognito;
+        Runnable go = () -> {
+            saveState();
+            switchingProfile = true;
+            Profiles.setCurrent(this, id);
+            Profiles.Profile p = Profiles.find(Profiles.list(this), id);
+            if (p != null) toast("Профиль: " + p.name);
+            recreate();
+        };
+        if (!incog) { go.run(); return; }
+        new AlertDialog.Builder(this)
+                .setTitle("Закрыть вкладки инкогнито?")
+                .setMessage("При переходе в другой профиль вкладки инкогнито закроются.")
+                .setPositiveButton("Перейти", (d, w) -> go.run())
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    // ───────────────────────────── Панель инструментов ─────────────────────────────
+
+    private static final String[] TOOLBAR_BOTTOM = {"back", "forward", "home", "tabs"};
+    private static final String[] TOOLBAR_TOP = {"reader", "translate", "split", "reload"};
+
+    private static String toolbarLabel(String id) {
+        switch (id) {
+            case "back": return "Назад";
+            case "forward": return "Вперёд";
+            case "home": return "Начальная страница";
+            case "tabs": return "Вкладки";
+            case "reader": return "Режим чтения";
+            case "translate": return "Перевод";
+            case "split": return "Параллельный просмотр";
+            case "reload": return "Обновить";
+            default: return id;
+        }
+    }
+
+    private View toolbarView(String id) {
+        switch (id) {
+            case "back": return backBtn;
+            case "forward": return forwardBtn;
+            case "home": return findViewById(R.id.home);
+            case "tabs": return findViewById(R.id.tabsButton);
+            case "split": return splitBtn;
+            case "reload": return reloadBtn;
+            default: return null;
+        }
+    }
+
+    /** Порядок кнопок нижней панели (меню всегда последнее) и скрытые кнопки — свои у каждого профиля. */
+    private List<String> toolbarOrder() {
+        List<String> order = new ArrayList<>();
+        java.util.List<String> known = java.util.Arrays.asList(TOOLBAR_BOTTOM);
+        try {
+            JSONArray a = new JSONObject(store.toolbar(this)).optJSONArray("order");
+            for (int i = 0; a != null && i < a.length(); i++) {
+                String id = a.optString(i);
+                if (known.contains(id) && !order.contains(id)) order.add(id);
+            }
+        } catch (org.json.JSONException ignored) { }
+        for (String id : TOOLBAR_BOTTOM) if (!order.contains(id)) order.add(id);
+        return order;
+    }
+
+    private void loadToolbarHidden() {
+        toolbarHidden.clear();
+        try {
+            JSONArray a = new JSONObject(store.toolbar(this)).optJSONArray("hidden");
+            for (int i = 0; a != null && i < a.length(); i++) toolbarHidden.add(a.optString(i));
+        } catch (org.json.JSONException ignored) { }
+        toolbarHidden.remove("menu");
+    }
+
+    private void saveToolbar(List<String> order) {
+        try {
+            store.setToolbar(this, new JSONObject().put("order", new JSONArray(order))
+                    .put("hidden", new JSONArray(new ArrayList<>(toolbarHidden))).toString());
+        } catch (org.json.JSONException ignored) { }
+        applyToolbar();
+    }
+
+    private void applyToolbar() {
+        loadToolbarHidden();
+        LinearLayout bar = findViewById(R.id.bottomBar);
+        View menu = findViewById(R.id.menu);
+        for (String id : toolbarOrder()) {
+            View v = toolbarView(id);
+            if (v == null) continue;
+            bar.removeView(v);
+            bar.addView(v, bar.indexOfChild(menu));
+            v.setVisibility(toolbarHidden.contains(id) ? View.GONE : View.VISIBLE);
+        }
+        for (String id : new String[]{"split", "reload"}) {
+            View v = toolbarView(id);
+            if (v != null) v.setVisibility(toolbarHidden.contains(id) ? View.GONE : View.VISIBLE);
+        }
+        if (current != null) { updateReaderButton(); updateTranslateButton(); }
+    }
+
+    private void showToolbarSettings() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(8), dp(4), dp(8), dp(4));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        Runnable[] render = new Runnable[1];
+        render[0] = () -> {
+            box.removeAllViews();
+            String who = Profiles.supported() && Profiles.list(this).size() > 1 ? " Только для профиля «" + Profiles.currentProfile(this).name + "»." : "";
+            box.addView(sectionLabel("Нижняя панель: какие кнопки видны и в каком порядке. Меню всегда справа." + who));
+            List<String> order = toolbarOrder();
+            for (int i = 0; i < order.size(); i++) {
+                final int idx = i;
+                String id = order.get(i);
+                LinearLayout row = toolbarRow(id);
+                for (int dir : new int[]{-1, 1}) {
+                    Button mv = new Button(this, null, android.R.attr.borderlessButtonStyle);
+                    mv.setText(dir < 0 ? "←" : "→");
+                    mv.setContentDescription(dir < 0 ? "Левее" : "Правее");
+                    mv.setEnabled(idx + dir >= 0 && idx + dir < order.size());
+                    mv.setMinWidth(0);
+                    mv.setMinimumWidth(0);
+                    mv.setOnClickListener(v -> {
+                        List<String> o = toolbarOrder();
+                        o.add(idx + dir, o.remove(idx));
+                        saveToolbar(o);
+                        render[0].run();
+                    });
+                    row.addView(mv, new LinearLayout.LayoutParams(dp(44), dp(44)));
+                }
+                box.addView(row);
+            }
+            box.addView(sectionLabel("Рядом с адресной строкой"));
+            for (String id : TOOLBAR_TOP) box.addView(toolbarRow(id));
+        };
+        render[0].run();
+        new AlertDialog.Builder(this).setTitle("Панель инструментов").setView(scroll)
+                .setPositiveButton("Готово", null)
+                .setNeutralButton("Как было", (d, w) -> {
+                    toolbarHidden.clear();
+                    saveToolbar(new ArrayList<>(java.util.Arrays.asList(TOOLBAR_BOTTOM)));
+                    toast("Панель инструментов как была");
+                })
+                .show();
+    }
+
+    private TextView sectionLabel(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(getColor(R.color.muted));
+        t.setPadding(dp(16), dp(12), dp(16), dp(4));
+        return t;
+    }
+
+    private LinearLayout toolbarRow(String id) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(8), 0, dp(4), 0);
+        CheckBox cb = new CheckBox(this);
+        cb.setText(toolbarLabel(id));
+        cb.setTextSize(15);
+        cb.setChecked(!toolbarHidden.contains(id));
+        cb.setOnCheckedChangeListener((v, on) -> {
+            if (on) toolbarHidden.remove(id); else toolbarHidden.add(id);
+            saveToolbar(toolbarOrder());
+        });
+        row.addView(cb, new LinearLayout.LayoutParams(0, dp(48), 1));
+        return row;
+    }
+
     // ───── Блокировка рекламы ─────
 
     private static String hostOf(String url) {
@@ -2214,8 +2607,9 @@ public class MainActivity extends Activity {
                 .setMessage("Будут удалены история, кэш, файлы cookie и настройки начальной страницы. "
                         + "На сайтах придётся войти заново. Закладки сохранятся.")
                 .setPositiveButton("Очистить", (d, w) -> {
-                    CookieManager.getInstance().removeAllCookies(null);
-                    WebStorage.getInstance().deleteAllData();
+                    cookies(false).removeAllCookies(null);
+                    if (webProfile != null) ProfileStore.getInstance().getOrCreateProfile(webProfile).getWebStorage().deleteAllData();
+                    else WebStorage.getInstance().deleteAllData();
                     for (Tab t : tabs) { t.view.clearCache(true); t.view.clearHistory(); }
                     store.clearHistory();
                     toast("Данные очищены");
@@ -2577,7 +2971,7 @@ public class MainActivity extends Activity {
 
     private void updateReaderButton() {
         if (readerBtn == null || current == null) return;
-        boolean show = current.pendingUrl == null && (current.reader || current.readerable);
+        boolean show = current.pendingUrl == null && (current.reader || current.readerable) && !toolbarHidden.contains("reader");
         readerBtn.setVisibility(show ? View.VISIBLE : View.GONE);
         readerBtn.setImageTintList(current.reader
                 ? android.content.res.ColorStateList.valueOf(themeColor(R.attr.gbAccent)) : null);
