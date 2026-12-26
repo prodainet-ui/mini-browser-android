@@ -2648,9 +2648,11 @@ public class MainActivity extends Activity {
             version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Exception ignored) {
         }
+        boolean beta = version != null && version.endsWith("-beta");   // тестовая сборка «в разработке» (app/channel.txt)
         new AlertDialog.Builder(this)
-                .setTitle("Glassbrowser " + version)
-                .setMessage("Made by Arlan and claude.ai\n\nМобильная версия Glassbrowser.\nДвижок: Android System WebView (Chromium).")
+                .setTitle("Glassbrowser " + (beta ? version.replace("-beta", "") + " — бета (в разработке)" : version))
+                .setMessage((beta ? "Тестовая версия: в ней могут быть ошибки. Обычная версия придёт обновлением.\n\n" : "")
+                        + "Made by Arlan and claude.ai\n\nМобильная версия Glassbrowser.\nДвижок: Android System WebView (Chromium).")
                 .setPositiveButton("OK", null).show();
     }
 

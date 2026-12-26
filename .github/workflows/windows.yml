@@ -34,24 +34,32 @@ jobs:
       - name: Версия
         id: v
         shell: bash
-        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+        run: |
+          v=$(node -p "require('./package.json').version")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          # Номер вида 2.1.0-beta.1 — тестовая версия «в разработке»: метка Pre-release, без автообновления
+          if [[ "$v" == *-* ]]; then echo "beta=true" >> "$GITHUB_OUTPUT"; echo "label= (бета, в разработке)" >> "$GITHUB_OUTPUT"; else echo "beta=false" >> "$GITHUB_OUTPUT"; fi
 
       - name: Публикация в Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: windows-v${{ steps.v.outputs.version }}-${{ github.run_number }}
-          name: Glassbrowser для Windows ${{ steps.v.outputs.version }}
+          name: Glassbrowser для Windows ${{ steps.v.outputs.version }}${{ steps.v.outputs.label }}
           body: |
+            ${{ steps.v.outputs.beta == 'true' && 'Тестовая версия «в разработке»: в ней могут быть ошибки. Сама она не устанавливается, а обычная версия потом придёт обновлением.' || '' }}
             Скачайте **Glassbrowser-Setup.exe** и запустите его.
             Если Windows покажет «Windows защитила ваш компьютер», нажмите «Подробнее» → «Выполнить в любом случае».
           files: |
             desktop/dist/Glassbrowser-Setup.exe
             desktop/dist/Glassbrowser-Setup.exe.blockmap
             desktop/dist/latest.yml
+          prerelease: ${{ steps.v.outputs.beta == 'true' }}
           make_latest: false
 
       # Постоянная ссылка на свежий установщик: .../releases/download/windows/Glassbrowser-Setup.exe
+      # Бета сюда не попадает: по этой ссылке и через автообновление ставятся только обычные версии
       - name: Обновление постоянной ссылки
+        if: steps.v.outputs.beta != 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: windows

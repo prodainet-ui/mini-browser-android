@@ -509,7 +509,7 @@ function applyToolbar(t) {
     nav.insertBefore(el, $('update'));
     el.classList.toggle('user-hidden', hidden.has(id));
   }
-  for (const id of ['shield', 'reader', 'speak', 'translate', 'star']) $(id).classList.toggle('user-hidden', hidden.has(id));
+  for (const id of ['shield', 'reader', 'speak', 'translate', 'pip', 'star']) $(id).classList.toggle('user-hidden', hidden.has(id));
   $('bookmarks').classList.toggle('user-hidden', t.bookmarksBar === false);
 }
 

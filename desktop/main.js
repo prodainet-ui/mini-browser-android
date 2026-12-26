@@ -13,6 +13,9 @@ const qr = require('./qr');
 const webapps = require('./webapps');
 
 const APP_NAME = 'Glassbrowser';
+// Тестовая версия «в разработке»: номер вида 2.1.0-beta.1. Обычная версия (2.1.0) снимает метку.
+const BETA = /-/.test(app.getVersion());
+const BETA_LABEL = BETA ? ' (бета)' : '';
 // Системное размытие Acrylic есть только в Windows 11 22H2 (сборка 22621) и новее.
 const GLASS_SUPPORTED = process.platform === 'win32' && Number(os.release().split('.')[2] || 0) >= 22621;
 const START_URL = pathToFileURL(path.join(__dirname, 'ui', 'start.html')).href;
@@ -1329,7 +1332,7 @@ function sendState() {
     profile: profiles.list.length > 1 ? profileBadge(activeProfile()) : null,
   });
   const who = profiles.list.length > 1 ? ` (${activeProfile().name})` : '';
-  win.setTitle(t && t.title && !t.pendingUrl ? `${t.title} — ${APP_NAME}${who}` : APP_NAME + who);
+  win.setTitle(t && t.title && !t.pendingUrl ? `${t.title} — ${APP_NAME}${BETA_LABEL}${who}` : APP_NAME + BETA_LABEL + who);
 }
 
 function focusAddress() {
@@ -1727,7 +1730,7 @@ const TOOLBAR_BUTTONS = [
 ];
 const TOOLBAR_ADDRESS_ICONS = [
   ['shield', 'Блокировка рекламы'], ['reader', 'Режим чтения'], ['speak', 'Читать вслух'],
-  ['translate', 'Перевод'], ['star', 'Добавить в закладки'],
+  ['translate', 'Перевод'], ['pip', 'Видео в маленьком окне'], ['star', 'Добавить в закладки'],
 ];
 const TOOLBAR_DEFAULT = { order: TOOLBAR_BUTTONS.map(([id]) => id), hidden: [], bookmarksBar: true };
 let toolbar = { ...TOOLBAR_DEFAULT };
@@ -2500,6 +2503,10 @@ function setupUpdater() {
   try { ({ autoUpdater: updater } = require('electron-updater')); } catch { return; }
   updater.autoDownload = true;
   updater.autoInstallOnAppQuit = true;
+  // Обновления только из обычных выпусков (latest.yml). Бета-версия обновится сама, когда выйдет обычная, и не откатится назад.
+  updater.channel = 'latest';
+  updater.allowPrerelease = false;
+  updater.allowDowngrade = false;
   updater.on('update-available', info => { updateState = { state: 'downloading', version: info.version, percent: 0 }; sendState(); });
   updater.on('download-progress', p => { updateState.percent = Math.round(p.percent || 0); scheduleState(); });
   updater.on('update-not-available', () => {
@@ -2548,8 +2555,8 @@ function installUpdate() {
 
 function showAbout() {
   dialog.showMessageBox(win, {
-    type: 'info', title: APP_NAME, message: `${APP_NAME} ${app.getVersion()}`,
-    detail: `Made by Arlan and claude.ai\n\nДвижок: Chromium ${process.versions.chrome}\nДанные хранятся в:\n${app.getPath('userData')}`,
+    type: 'info', title: APP_NAME, message: `${APP_NAME} ${app.getVersion()}${BETA ? ' — бета (в разработке)' : ''}`,
+    detail: `${BETA ? 'Тестовая версия: в ней могут быть ошибки. Когда выйдет обычная версия, она установится сама.\n\n' : ''}Made by Arlan and claude.ai\n\nДвижок: Chromium ${process.versions.chrome}\nДанные хранятся в:\n${app.getPath('userData')}`,
   });
 }
 
