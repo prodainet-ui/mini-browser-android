@@ -354,6 +354,7 @@ function closeTab(id) {
   if (i < 0) return;
   const partner = splitPartner(id);
   if (partner) split = null;           // вторая страница остаётся обычной вкладкой
+  if (pipTabId === id) setPipTab(null);   // маленькое окно закрывается вместе со вкладкой
   const [tab] = tabs.splice(i, 1);
   const url = displayUrl(tab);
   if (url && !tab.incognito) {
@@ -558,7 +559,7 @@ function wireTab(tab) {
 
   // Звук: значок динамика на вкладке, пока страница играет звук или звук выключен
   wc.on('audio-state-changed', e => { tab.audible = typeof e?.audible === 'boolean' ? e.audible : wc.isCurrentlyAudible(); sendState(); });
-  wc.on('media-started-playing', () => setTimeout(() => refreshAudible(tab), 300));
+  wc.on('media-started-playing', () => setTimeout(() => { refreshAudible(tab); checkVideo(tab); }, 300));
   wc.on('media-paused', () => setTimeout(() => refreshAudible(tab), 300));
 
   wc.on('page-title-updated', (_e, title) => {
@@ -577,7 +578,7 @@ function wireTab(tab) {
     if (settings.cookieReject === false || !/^https?:/i.test(wc.getURL())) return;
     wc.executeJavaScriptInIsolatedWorld(1001, [{ code: COOKIE_SCRIPT }]).catch(() => {});
   });
-  wc.on('did-stop-loading', () => { tab.loading = false; sendState(); checkReaderable(tab); checkPageLanguage(tab); applyDark(tab, true); });
+  wc.on('did-stop-loading', () => { tab.loading = false; sendState(); checkReaderable(tab); checkPageLanguage(tab); applyDark(tab, true); setTimeout(() => checkVideo(tab), 800); });
   // Уходим на другую страницу — чтение вслух прежней страницы останавливается
   wc.on('did-start-navigation', (details, ...rest) => {
     const inPage = typeof details === 'object' && details ? details.isSameDocument : rest[1];
@@ -590,6 +591,7 @@ function wireTab(tab) {
     tab.readerable = false;
     tab.speaking = false;
     tab.pageLang = '';
+    tab.hasVideo = false;
     tab.lastPageUrl = url;
     if (!url.startsWith('data:')) {
       tab.errorUrl = null;
@@ -604,6 +606,7 @@ function wireTab(tab) {
     // Сайт сменил статью без перезагрузки (адрес изменился не только после #) — выходим из режима чтения
     const page = u => String(u || '').split('#')[0];
     if (page(url) !== page(tab.lastPageUrl)) {
+      setTimeout(() => checkVideo(tab), 1500);
       if (tab.reader) closeReader(tab);
       if (tab.speaking) stopSpeak(tab);
       tab.readerable = false;
@@ -772,7 +775,7 @@ function unloadIdleTabs() {
     if (t.id === activeId || t.pendingUrl || t.wc.isDestroyed()) continue;
     if (splitShown() && splitPartner(t.id)?.id === activeId) continue;   // видна рядом с текущей
     if (now - (t.lastActive || now) < UNLOAD_AFTER_MS) continue;
-    if (t.loading || t.wc.isCurrentlyAudible()) continue;
+    if (t.loading || t.wc.isCurrentlyAudible() || t.id === pipTabId) continue;
     const url = t.wc.getURL();
     if (!/^https?:/i.test(url)) continue;
     t.pendingUrl = url;           // при открытии вкладка загрузится снова
@@ -1168,6 +1171,8 @@ function sendState() {
     readerable: !!t && !t.pendingUrl && (!!t.readerable || !!t.reader),
     speakable: !!t && !t.pendingUrl && isWebPage(displayUrl(t)),
     speaking: !!t?.speaking,
+    pipable: canPip(t) && (!!t.hasVideo || pipTabId === t.id),
+    pip: !!t && pipTabId === t.id,
     translated: !!t && !t.pendingUrl && isTranslatedUrl(t.wc.getURL()),
     translatable: !!t && canTranslate(t) && (isTranslatedUrl(t.wc.getURL()) || foreignLang(t.pageLang)),
     muted: !!t && !t.wc.isDestroyed() && t.wc.isAudioMuted(),
@@ -1487,6 +1492,7 @@ function mainMenuTemplate() {
       enabled: !!activeTab() && isWebPage(displayUrl(activeTab())), click: () => toggleSpeak(),
     },
     { label: 'Снимок страницы', submenu: screenshotMenuItems() },
+    { label: pipMenuLabel(activeTab()), accelerator: 'Ctrl+Shift+P', enabled: canPip(activeTab()), click: () => togglePip() },
     { label: 'Печать…', accelerator: 'Ctrl+P', click: () => activeTab()?.wc.print() },
     { label: 'Во весь экран', accelerator: 'F11', click: () => setFullscreen(!fullscreen) },
     { label: 'Стиль…', click: openStylePage },
@@ -1691,6 +1697,114 @@ function screenshotMenuItems() {
     { label: 'Вся страница', accelerator: 'Shift+F8', enabled: ok, click: () => takeScreenshot(true) },
   ];
 }
+
+// ───────────────────────────── Видео в маленьком окне ─────────────────────────────
+// «Картинка в картинке»: видео со страницы уходит в небольшое плавающее окно поверх
+// остальных окон и продолжает играть, пока открыты другие вкладки или программы.
+// Ищем видео во всех рамках страницы (встроенные плееры YouTube и других сайтов —
+// это отдельные рамки) и выбираем то, что играет, или самое большое на экране.
+
+let pipTabId = null;        // вкладка, чьё видео сейчас в маленьком окне
+let pipTimer = null;
+
+// Выполняется внутри страницы. mode: 'probe' — найти видео, 'enter' — открыть окно, 'exit' — закрыть.
+const PIP_SCRIPT = mode => `(async () => {
+  const mode = ${JSON.stringify(mode)};
+  const inPip = !!document.pictureInPictureElement;
+  if (mode === 'exit') { if (inPip) { try { await document.exitPictureInPicture(); } catch (e) {} } return { inPip: false }; }
+  const vw = innerWidth, vh = innerHeight;
+  let best = null, bestScore = 0;
+  for (const v of document.querySelectorAll('video')) {
+    const r = v.getBoundingClientRect();
+    const w = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
+    const h = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
+    const playing = !v.paused && !v.ended && v.readyState > 2;
+    const ready = v.readyState > 0 || !!(v.currentSrc || v.src);
+    if (!ready || (!playing && w * h < 2500)) continue;
+    const score = (playing ? 1e8 : 0) + w * h + (v.muted ? 0 : 1);
+    if (score > bestScore) { best = v; bestScore = score; }
+  }
+  if (mode === 'probe') return { inPip, score: document.pictureInPictureEnabled === false ? 0 : bestScore };
+  if (!best) return { inPip, error: 'none' };
+  try {
+    best.removeAttribute('disablepictureinpicture');
+    best.disablePictureInPicture = false;
+    await best.requestPictureInPicture();
+    return { inPip: true };
+  } catch (e) { return { inPip, error: String(e && e.message || e) }; }
+})()`;
+
+const pipFrames = tab => {
+  try { return tab.wc.mainFrame.framesInSubtree.filter(f => !f.isDestroyed?.()); } catch { return []; }
+};
+
+async function runPip(frame, mode) {
+  try { return (await frame.executeJavaScript(PIP_SCRIPT(mode), true)) || {}; } catch { return {}; }
+}
+
+const canPip = tab => !!tab && !tab.pendingUrl && !tab.wc.isDestroyed() && isWebPage(tab.wc.getURL());
+
+async function probePip(tab) {
+  const results = await Promise.all(pipFrames(tab).map(async f => ({ f, ...(await runPip(f, 'probe')) })));
+  return results;
+}
+
+// Есть ли на странице видео — от этого зависит, показывать ли кнопку в адресной строке
+async function checkVideo(tab) {
+  if (!canPip(tab)) { if (tab && tab.hasVideo) { tab.hasVideo = false; scheduleState(); } return; }
+  const results = await probePip(tab);
+  const has = results.some(r => r.score > 0 || r.inPip);
+  if (has !== !!tab.hasVideo) { tab.hasVideo = has; scheduleState(); }
+}
+
+function setPipTab(id) {
+  pipTabId = id;
+  clearInterval(pipTimer);
+  pipTimer = null;
+  // Окно закрыли крестиком или кнопкой «Назад во вкладку» — узнаём об этом, проверяя страницу
+  if (id != null) {
+    pipTimer = setInterval(async () => {
+      const t = tabs.find(x => x.id === pipTabId);
+      if (!t || t.wc.isDestroyed()) { setPipTab(null); return; }
+      const results = await probePip(t);
+      if (!results.some(r => r.inPip)) setPipTab(null);
+    }, 1500);
+  }
+  sendState();
+}
+
+async function exitPip() {
+  const t = tabs.find(x => x.id === pipTabId);
+  if (t && !t.wc.isDestroyed()) await Promise.all(pipFrames(t).map(f => runPip(f, 'exit')));
+  setPipTab(null);
+}
+
+// Кнопка, меню, Ctrl+Shift+P: открыть видео текущей вкладки в маленьком окне или закрыть окно
+async function togglePip(tab = activeTab(), frame = null) {
+  if (pipTabId != null && pipTabId === tab?.id && !frame) { await exitPip(); return; }
+  if (!canPip(tab)) return;
+  let target = frame;
+  if (!target) {
+    const results = await probePip(tab);
+    const best = results.filter(r => r.score > 0).sort((a, b) => b.score - a.score)[0];
+    target = best?.f;
+  }
+  const res = target ? await runPip(target, 'enter') : { error: 'none' };
+  if (res.inPip) {
+    tab.hasVideo = true;
+    setPipTab(tab.id);
+    return;
+  }
+  chromeSend('pip-none', res.error === 'none' || !target);
+  if (res.error && res.error !== 'none') {
+    dialog.showMessageBox(win, {
+      type: 'info', title: APP_NAME, message: 'Это видео не удалось открыть в маленьком окне.',
+      detail: 'Попробуйте сначала запустить видео, а потом нажать кнопку ещё раз.',
+    });
+  }
+}
+
+const pipMenuLabel = tab => (pipTabId != null && pipTabId === tab?.id ? 'Закрыть маленькое окно с видео' : 'Видео в маленьком окне');
 
 // Тема или цветовая тема поменялись — открытые статьи перекрашиваются сразу
 function refreshReaders() {
@@ -2119,6 +2233,13 @@ function showContextMenu(tab, p) {
     );
     sep();
   }
+  if (p.mediaType === 'video') {
+    items.push({
+      label: pipMenuLabel(tab), enabled: canPip(tab),
+      click: () => (pipTabId === tab.id ? exitPip() : togglePip(tab, p.frame && !p.frame.isDestroyed?.() ? p.frame : null)),
+    });
+    sep();
+  }
   if (p.isEditable) {
     const f = p.editFlags;
     items.push(
@@ -2147,6 +2268,7 @@ function showContextMenu(tab, p) {
       { type: 'separator' },
       { label: 'Печать…', click: () => wc.print() },
       { label: 'Снимок страницы', enabled: wc === activeTab()?.wc, submenu: screenshotMenuItems() },
+      ...(tab.hasVideo || pipTabId === tab.id ? [{ label: pipMenuLabel(tab), enabled: canPip(tab), click: () => togglePip(tab) }] : []),
       { label: isTranslatedUrl(wc.getURL()) ? 'Показать оригинал' : 'Перевести на русский', enabled: canTranslate(tab), click: () => toggleTranslate(tab) },
       { label: 'QR-код страницы', enabled: isWebPage(displayUrl(tab)), click: () => showQr(tab) },
       { label: tab.speaking ? 'Остановить чтение вслух' : 'Читать вслух', enabled: isWebPage(wc.getURL()), click: () => toggleSpeak(tab) },
@@ -2179,7 +2301,7 @@ function handleShortcut(input) {
       case 'F5': t?.wc.reloadIgnoringCache(); return true;
       case 'KeyD': if (shift) toggleDarkSites(); else toggleBookmark(); return true;
       case 'KeyF': openFind(); return true;
-      case 'KeyP': t?.wc.print(); return true;
+      case 'KeyP': if (shift) togglePip(t); else t?.wc.print(); return true;
       case 'KeyH': chromeSend('popup', 'history'); return true;
       case 'KeyJ': openDownloadsPage(); return true;
       case 'KeyI': if (shift) { t?.wc.openDevTools(); return true; } return false;
@@ -2251,6 +2373,7 @@ const commands = {
   toggleSplit,
   toggleTranslate: () => toggleTranslate(),
   screenshotMenu: (x, y) => popup(screenshotMenuItems(), x, y),
+  togglePip: () => togglePip(),
 
   openBookmark: (i, inNewTab) => {
     const b = bookmarks[i];
