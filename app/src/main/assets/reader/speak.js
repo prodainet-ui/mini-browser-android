@@ -649,6 +649,15 @@
     }
 
     var reader = readerApi();
+    // Google Документ: текст нарисован картинкой — читаем его только в режиме чтения
+    if (!reader && location.hostname === 'docs.google.com' && /^\/document\/(u\/\d+\/)?d\/[A-Za-z0-9_-]{20,}/.test(location.pathname)) {
+      var gr = window.__glassReader;
+      var loading = false;
+      try { loading = !!(gr && gr.isPending && gr.isPending()); } catch (e) { loading = false; }
+      if (loading) { try { gr.open({ speakAfter: true }); } catch (e) { /* режим чтения закрылся */ } }
+      else toast('Чтобы послушать Google Документ, откройте режим чтения');
+      return { ok: false };
+    }
     var root = null, source = 'page', lang = '';
     if (reader) {
       try { root = reader.content(); lang = reader.lang ? reader.lang() : ''; } catch (e) { root = null; }

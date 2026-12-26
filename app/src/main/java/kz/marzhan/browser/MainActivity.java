@@ -1310,7 +1310,7 @@ public class MainActivity extends Activity {
             tab.blocked = 0;
             tab.reader = false;        // новая страница открывается в обычном виде
             tab.readerable = false;
-            tab.readerPage = pageOf(url);
+            tab.readerPage = readerPageOf(url);
             if (tab.speaking) speechGone(tab);   // прежняя страница больше не читается
             tab.audible = false;
             tab.pageLang = "";
@@ -1362,7 +1362,7 @@ public class MainActivity extends Activity {
             if (!isReload && !tab.incognito && url != null && (url.startsWith("http://") || url.startsWith("https://")))
                 store.addHistory(isTranslated(url) ? originalUrl(url) : url, view.getTitle());
             // Сайт сменил статью без перезагрузки (адрес изменился не только после #) — выходим из режима чтения
-            String page = pageOf(url);
+            String page = readerPageOf(url);
             if (page != null && !page.equals(tab.readerPage)) {
                 tab.readerPage = page;
                 if (tab.reader) closeReader(tab);
@@ -2682,6 +2682,27 @@ public class MainActivity extends Activity {
         return url != null && (url.startsWith("http://") || url.startsWith("https://"));
     }
 
+    /** Google Документ: текст редактор рисует сам, режим чтения берёт его из простого вида документа. */
+    static final java.util.regex.Pattern GOOGLE_DOC =
+            java.util.regex.Pattern.compile("^https://docs\\.google\\.com/document/(u/\\d+/)?d/[A-Za-z0-9_-]{20,}.*");
+
+    private static boolean isGoogleDoc(String url) {
+        return url != null && GOOGLE_DOC.matcher(url).matches();
+    }
+
+    static final java.util.regex.Pattern GOOGLE_DOC_PAGE =
+            java.util.regex.Pattern.compile("^https://docs\\.google\\.com/document/(u/\\d+/)?d/[A-Za-z0-9_-]{20,}");
+
+    /**
+     * «Та же ли это страница» для режима чтения: адрес без части после #. У Google Документа — сам документ:
+     * редактор сам дописывает в адрес вкладку документа (?tab=…), это не новая страница.
+     */
+    private static String readerPageOf(String url) {
+        if (url == null) return null;
+        java.util.regex.Matcher m = GOOGLE_DOC_PAGE.matcher(url);
+        return m.lookingAt() ? m.group() : pageOf(url);
+    }
+
     /** Адрес страницы без части после #. */
     private static String pageOf(String url) {
         if (url == null) return null;
@@ -2699,6 +2720,10 @@ public class MainActivity extends Activity {
     }
 
     private String readerOptions() {
+        return readerOptions(false);
+    }
+
+    private String readerOptions(boolean speakAfter) {
         int i = Math.max(0, java.util.Arrays.asList(PALETTE_IDS).indexOf(Store.palette(this)));
         int size = validReaderSize(store.readerSize()) ? store.readerSize() : 18;
         String font = "sans".equals(store.readerFont()) ? "sans" : "serif";
@@ -2711,6 +2736,7 @@ public class MainActivity extends Activity {
                     .put("accent", hex(PALETTE_ACCENT_LIGHT[i]))
                     .put("accentDark", hex(PALETTE_ACCENT_DARK[i]))
                     .put("mobile", true)
+                    .put("speakAfter", speakAfter)
                     .toString();
         } catch (Exception e) {
             return "{}";
@@ -2720,6 +2746,11 @@ public class MainActivity extends Activity {
     /** Похожа ли страница на статью — тогда рядом с адресной строкой появляется кнопка режима чтения. */
     private void checkReaderable(Tab tab) {
         if (tab.closed || tab.pendingUrl != null || !isWeb(tab.view.getUrl())) return;
+        if (isGoogleDoc(tab.view.getUrl())) {
+            tab.readerable = true;
+            if (tab == current) updateReaderButton();
+            return;
+        }
         if (readerableScript == null) readerableScript = readAsset("reader/Readability-readerable.js");
         if (readerableScript.isEmpty()) return;
         final String page = pageOf(tab.view.getUrl());
@@ -2738,6 +2769,10 @@ public class MainActivity extends Activity {
     }
 
     private void openReader(Tab tab) {
+        openReader(tab, false);
+    }
+
+    private void openReader(Tab tab, boolean speakAfter) {
         if (tab.closed || tab.pendingUrl != null || tab.reader || !isWeb(tab.view.getUrl())) return;
         if (readerOpenScript == null) {
             String readability = readAsset("reader/Readability.js");
@@ -2748,7 +2783,7 @@ public class MainActivity extends Activity {
         hideKeyboard();
         address.clearFocus();
         tab.view.evaluateJavascript("(function(){var module;" + readerOpenScript
-                + "\n;return window.__glassReader.open(" + readerOptions() + ");})()", result -> {
+                + "\n;return window.__glassReader.open(" + readerOptions(speakAfter) + ");})()", result -> {
             boolean ok = false;
             try { ok = result != null && new JSONObject(result).optBoolean("ok"); } catch (Exception ignored) { }
             if (tab.closed) return;
@@ -2845,6 +2880,8 @@ public class MainActivity extends Activity {
         if (tab.closed || tab.pendingUrl != null || !isWeb(tab.view.getUrl())) return;
         if (speakScript == null) speakScript = readAsset("reader/speak.js");
         if (speakScript.isEmpty()) { toast("Чтение вслух недоступно"); return; }
+        // Google Документ читается вслух из режима чтения: сначала открываем его, он сам попросит начать чтение
+        if (isGoogleDoc(tab.view.getUrl()) && !tab.reader) { openReader(tab, true); return; }
         if (speakingTab != null && speakingTab != tab) stopSpeak(speakingTab);   // одновременно читается одна страница
         ensureTts(null);   // синтезатор запускается заранее, пока страница готовит текст
         tab.view.evaluateJavascript("(function(){" + speakScript
