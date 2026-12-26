@@ -30,7 +30,8 @@ const sameUrl = (a, b) => String(a).split('#')[0].replace(/\/$/, '') === String(
 function init(options) {
   ctx = options;
   const saved = ctx.readJson(FILE, []);
-  list = (Array.isArray(saved) ? saved : []).filter(a => a && validId(a.id) && isWeb(a.url) && typeof a.name === 'string');
+  list = (Array.isArray(saved) ? saved : []).filter(a => a && validId(a.id) && isWeb(a.url) && typeof a.name === 'string'
+    && (a.profile == null || /^[a-z0-9]{0,24}$/.test(a.profile)));
 }
 
 const save = () => { ctx.writeJson(FILE, list); ctx.onChange?.(); };
@@ -205,7 +206,11 @@ function toIco(image) {
 // ───────────────────────────── Ярлыки Windows ─────────────────────────────
 
 const startMenuDir = () => path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs');
-const launchArgs = a => (app.isPackaged ? `${SWITCH}${a.id}` : `"${app.getAppPath()}" ${SWITCH}${a.id}`);
+const launchArgs = a => {
+  const own = `${a.profile && ctx.profileArg ? ctx.profileArg(a.profile) + ' ' : ''}${SWITCH}${a.id}`;
+  return app.isPackaged ? own : `"${app.getAppPath()}" ${own}`;
+};
+const launch = id => (ctx.launch ? ctx.launch(id) : open(id));
 
 function isOurShortcut(file, a) {
   try { return shell.readShortcutLink(file).args.includes(`${SWITCH}${a.id}`); } catch { return false; }
@@ -246,7 +251,8 @@ function createShortcuts(a, desktop) {
 function beginInstall(wc, parent, opts = {}) {
   const url = wc.getURL();
   if (!isWeb(url)) return;
-  const existing = list.find(a => sameUrl(a.url, url));
+  const profile = ctx.profile?.() || '';
+  const existing = list.find(a => sameUrl(a.url, url) && (a.profile || '') === profile);
   const title = (opts.title || wc.getTitle() || hostOf(url)).trim();
   pending = { url, name: title.slice(0, 60), existing: existing ? existing.id : null, image: null };
   pending.iconPromise = existing
@@ -297,11 +303,11 @@ ipcMain.handle('siteapp:icon', async e => {
 ipcMain.handle('siteapp:install', async (e, rawName, desktop) => {
   if (!fromDialog(e) || !pending) return { ok: false };
   const p = pending;
-  if (p.existing) { const id = p.existing; dialogWin?.close(); open(id); return { ok: true }; }
+  if (p.existing) { const id = p.existing; dialogWin?.close(); launch(id); return { ok: true }; }
   await p.iconPromise;
   const name = String(rawName || '').replace(/[\x00-\x1f]/g, '').trim().slice(0, 60) || hostOf(p.url) || 'Сайт';
   const id = crypto.randomBytes(6).toString('hex');
-  const a = { id, name, url: p.url, icon: '', png: '', shortcuts: [] };
+  const a = { id, name, url: p.url, profile: ctx.profile?.() || '', icon: '', png: '', shortcuts: [] };
   try {
     fs.mkdirSync(iconDir(), { recursive: true });
     const image = p.image || nativeImage.createFromPath(ctx.iconPng);
@@ -510,9 +516,9 @@ function wireApp(a, w) {
 function menuItems(parent) {
   if (!list.length) return [{ label: 'Пока нет установленных сайтов', enabled: false }];
   return list.map(a => ({
-    label: a.name.replace(/&/g, '&&'),
+    label: (ctx.profileLabel?.(a.profile) ? `${a.name} — профиль «${ctx.profileLabel(a.profile)}»` : a.name).replace(/&/g, '&&'),
     submenu: [
-      { label: 'Открыть', click: () => open(a.id) },
+      { label: 'Открыть', click: () => launch(a.id) },
       { label: 'Удалить…', click: () => uninstall(a.id, parent) },
     ],
   }));

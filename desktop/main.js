@@ -26,8 +26,13 @@ const isStyleUrl = u => typeof u === 'string' && u.split(/[?#]/)[0] === STYLE_UR
 const DOWNLOADS_URL = pathToFileURL(path.join(__dirname, 'ui', 'downloads.html')).href;
 const DOWNLOADS_ADDRESS = 'glass://downloads';
 const isDownloadsUrl = u => typeof u === 'string' && u.split(/[?#]/)[0] === DOWNLOADS_URL;
+// Профили: список, добавление, переименование и удаление. В адресной строке — glass://profiles
+const PROFILES_URL = pathToFileURL(path.join(__dirname, 'ui', 'profiles.html')).href;
+const PROFILES_ADDRESS = 'glass://profiles';
+const isProfilesUrl = u => typeof u === 'string' && u.split(/[?#]/)[0] === PROFILES_URL;
 const SEARCH = 'https://www.google.com/search?q=';
 const CHROME_HEIGHT = 112;   // полоса вкладок 38 + адресная строка 44 + закладки 30
+const BOOKMARKS_HEIGHT = 30;
 const FIND_HEIGHT = 40;
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 
@@ -38,7 +43,10 @@ app.userAgentFallback = app.userAgentFallback
 
 // ───────────────────────────── Хранение данных ─────────────────────────────
 
-const dataPath = name => path.join(app.getPath('userData'), name);
+// Закладки, история, вкладки и загрузки у каждого профиля свои; настройки (тема, курсор и т. д.) общие.
+const dataPath = name => (PROFILE_FILES.has(name) && ACTIVE_PROFILE !== DEFAULT_PROFILE
+  ? path.join(profileDir(ACTIVE_PROFILE), name)
+  : path.join(app.getPath('userData'), name));
 
 function readJson(name, fallback) {
   try { return JSON.parse(fs.readFileSync(dataPath(name), 'utf8')); } catch { return fallback; }
@@ -46,7 +54,7 @@ function readJson(name, fallback) {
 
 function writeJson(name, value) {
   try {
-    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    fs.mkdirSync(path.dirname(dataPath(name)), { recursive: true });
     fs.writeFileSync(dataPath(name), JSON.stringify(value, null, 2));
   } catch { /* не мешаем работе, если запись не удалась */ }
 }
@@ -61,6 +69,55 @@ function flushWrites() {
   for (const [name, { timer, value }] of pendingWrites) { clearTimeout(timer); writeJson(name, value); }
   pendingWrites.clear();
 }
+
+// ───────────────────────────── Профили ─────────────────────────────
+// У каждого профиля свои входы на сайты (cookie и хранилище сайтов), закладки, история, вкладки и загрузки.
+// Основной профиль хранит всё там же, где и раньше, поэтому прежние данные никуда не деваются.
+// Остальные профили лежат в папке Profiles/<id>. Переключение перезапускает браузер в выбранном профиле.
+
+const DEFAULT_PROFILE = 'default';
+const MAX_PROFILES = 20;
+const PROFILE_FILES = new Set(['bookmarks.json', 'history.json', 'session.json', 'downloads.json', 'toolbar.json']);
+const PROFILE_COLORS = [
+  ['blue', 'Синий', '#1a73e8'], ['red', 'Красный', '#d93025'], ['yellow', 'Жёлтый', '#e8a600'],
+  ['green', 'Зелёный', '#188038'], ['pink', 'Розовый', '#d01884'], ['purple', 'Фиолетовый', '#9334e6'],
+  ['cyan', 'Бирюзовый', '#007b83'], ['orange', 'Оранжевый', '#fa7b17'], ['grey', 'Серый', '#5f6368'],
+];
+const profilesFile = () => path.join(app.getPath('userData'), 'profiles.json');
+const profileDir = id => path.join(app.getPath('userData'), 'Profiles', id);
+const profileColor = c => (PROFILE_COLORS.some(([id]) => id === c) ? c : 'blue');
+const profileName = n => String(n || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+
+function loadProfiles() {
+  let raw = {};
+  try { raw = JSON.parse(fs.readFileSync(profilesFile(), 'utf8')) || {}; } catch { /* профилей ещё нет */ }
+  const list = [];
+  for (const p of Array.isArray(raw.list) ? raw.list : []) {
+    if (!p || typeof p.id !== 'string' || !/^[a-z0-9]{1,24}$/.test(p.id) || list.some(x => x.id === p.id)) continue;
+    list.push({ id: p.id, name: profileName(p.name) || 'Профиль', color: profileColor(p.color) });
+  }
+  if (!list.some(p => p.id === DEFAULT_PROFILE)) list.unshift({ id: DEFAULT_PROFILE, name: 'Основной', color: 'blue' });
+  const current = list.some(p => p.id === raw.current) ? raw.current : DEFAULT_PROFILE;
+  const trash = (Array.isArray(raw.trash) ? raw.trash : []).filter(id => typeof id === 'string' && /^[a-z0-9]{1,24}$/.test(id) && id !== DEFAULT_PROFILE);
+  return { current, list, trash };
+}
+
+function saveProfiles() {
+  try {
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    fs.writeFileSync(profilesFile(), JSON.stringify(profiles, null, 2));
+  } catch { /* не мешаем работе */ }
+}
+
+const profiles = loadProfiles();
+// Ярлык профиля в меню значка на панели задач запускает браузер с --glass-profile=<id>
+const PROFILE_ARG = '--glass-profile=';
+const argProfile = argv => (argv.find(a => typeof a === 'string' && a.startsWith(PROFILE_ARG)) || '').slice(PROFILE_ARG.length);
+const startProfile = argProfile(process.argv);
+if (profiles.list.some(p => p.id === startProfile)) profiles.current = startProfile;
+const ACTIVE_PROFILE = profiles.current;
+// Cookie, хранилище сайтов и кэш профиля — в его собственной папке (до запуска приложения, иначе не сработает)
+if (ACTIVE_PROFILE !== DEFAULT_PROFILE) app.setPath('sessionData', profileDir(ACTIVE_PROFILE));
 
 // ───────────────────────────── Состояние ─────────────────────────────
 
@@ -98,7 +155,9 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', (_e, argv) => {
     // Ярлык сайта, установленного как приложение, — открываем его окно
     const siteId = webapps.idFromArgv(argv);
-    if (siteId && webapps.open(siteId)) return;
+    if (siteId && openSiteApp(siteId)) return;
+    const asked = argProfile(argv);
+    if (asked && asked !== ACTIVE_PROFILE && profiles.list.some(p => p.id === asked)) { switchProfile(asked); return; }
     const url = argv.find(a => /^https?:\/\//i.test(a));
     if (!win) { createMainWindow(); if (url) createTab(url); return; }
     if (win.isMinimized()) win.restore();
@@ -117,6 +176,9 @@ function savedBoundsAreVisible(b) {
 
 function start() {
   Menu.setApplicationMenu(null);
+  saveProfiles();          // запоминаем профиль, в котором открылись (в том числе из меню значка)
+  emptyProfileTrash();
+  toolbar = normalizeToolbar(readJson('toolbar.json', {}));
   bookmarks = readJson('bookmarks.json', []);
   settings = { theme: 'system', palette: 'default', glass: true, material: 'acrylic', glassAlpha: 0.58, performance: false, adblock: true, adblockAllow: [], cookieReject: true, cursor: 'system', ...readJson('settings.json', {}) };
   nativeTheme.themeSource = ['light', 'dark'].includes(settings.theme) ? settings.theme : 'system';
@@ -127,13 +189,18 @@ function start() {
     readJson, writeJson, appName: APP_NAME, iconPng: path.join(__dirname, 'ui', 'icon.png'),
     cookieScript: COOKIE_SCRIPT, cookieRejectOn: () => settings.cookieReject !== false, errorPage,
     openInBrowser, accent: () => (READER_ACCENTS[palette()] || READER_ACCENTS.default)[nativeTheme.shouldUseDarkColors ? 1 : 0],
+    // Сайт открывается в том профиле, из которого его установили (там его вход на сайт)
+    profile: () => ACTIVE_PROFILE, profileArg: id => `${PROFILE_ARG}${id}`,
+    profileLabel: id => (id && id !== ACTIVE_PROFILE ? profiles.list.find(p => p.id === id)?.name || '' : ''),
+    launch: id => openSiteApp(id),
   });
   setupSession();
+  updateJumpList();
   setupUpdater();
 
   // Запуск с ярлыка сайта-приложения: только его окно, без окна браузера
   const siteId = webapps.idFromArgv(process.argv);
-  if (siteId && webapps.open(siteId)) return;
+  if (siteId && openSiteApp(siteId)) return;
   createMainWindow();
 }
 
@@ -160,7 +227,7 @@ function createMainWindow() {
   win.contentView.addChildView(chrome);
   applyGlass();
   chrome.webContents.loadFile(path.join(__dirname, 'ui', 'index.html'));
-  chrome.webContents.on('did-finish-load', () => { chromeSend('glass', glassOn(), settings.glassAlpha); chromeSend('palette', palette()); chromeSend('perf', !!settings.performance); chromeSend('bookmarks', bookmarks); sendState(); });
+  chrome.webContents.on('did-finish-load', () => { chromeSend('toolbar', toolbarView()); chromeSend('glass', glassOn(), settings.glassAlpha); chromeSend('palette', palette()); chromeSend('perf', !!settings.performance); chromeSend('bookmarks', bookmarks); sendState(); });
   chrome.webContents.on('dom-ready', () => applyCursor(chrome.webContents));
   fixCaptionCursor();
   chrome.webContents.on('before-input-event', (e, input) => { if (handleShortcut(input)) e.preventDefault(); });
@@ -187,6 +254,26 @@ function resetMainWindowState() {
   findOpen = false;
   fullscreen = false;
   groups.clear();
+}
+
+/**
+ * Открыть сайт-приложение. Если его установили из другого профиля, браузер перезапускается
+ * в том профиле (только с окном сайта), иначе вход на сайт был бы не тот.
+ */
+function openSiteApp(id) {
+  const a = webapps.find(id);
+  if (!a) return false;
+  const other = a.profile && a.profile !== ACTIVE_PROFILE && profiles.list.find(p => p.id === a.profile);
+  if (!other) return webapps.open(id);
+  (async () => {
+    if (win && !(await confirm(`Открыть «${a.name}» в профиле «${other.name}»?`,
+      'Сайт установлен из этого профиля, там его вход на сайт. Glassbrowser перезапустится в профиле, вкладки сохранятся, вкладки инкогнито закроются.'))) return;
+    saveAll();
+    const keep = process.argv.slice(1).filter(x => !/^https?:\/\//i.test(x) && !x.startsWith(PROFILE_ARG) && !x.startsWith('--site-app='));
+    app.relaunch({ args: [...keep, `${PROFILE_ARG}${other.id}`, `--site-app=${id}`] });
+    app.quit();
+  })();
+  return true;
 }
 
 /** Открыть адрес во вкладке Glassbrowser (из окна сайта-приложения). */
@@ -279,7 +366,7 @@ function restoreSession() {
   }
   // Загружаем только активную вкладку, остальные — при первом открытии.
   const active = Math.min(Math.max(saved.active || 0, 0), list.length - 1);
-  const saved2url = u => (u === 'start' ? START_URL : u === 'style' ? STYLE_URL : u === 'downloads' ? DOWNLOADS_URL : u);
+  const saved2url = u => (u === 'start' ? START_URL : u === 'style' ? STYLE_URL : u === 'downloads' ? DOWNLOADS_URL : u === 'profiles' ? PROFILES_URL : u);
   list.forEach((t, i) => createTab(saved2url(t.url),
     { activate: false, lazy: i !== active, pinned: !!t.pinned, groupId: groups.has(t.group) ? t.group : 0, title: t.url === 'start' ? 'Новая вкладка' : t.url === 'style' ? 'Стиль' : t.title }));
   const sp = saved.split;
@@ -294,7 +381,7 @@ function saveAll() {
     .map(t => {
       const u = t.pendingUrl || t.wc.getURL();
       return {
-        tab: t, url: isStartUrl(u) ? 'start' : isStyleUrl(u) ? 'style' : isDownloadsUrl(u) ? 'downloads' : displayUrl(t),
+        tab: t, url: isStartUrl(u) ? 'start' : isStyleUrl(u) ? 'style' : isDownloadsUrl(u) ? 'downloads' : isProfilesUrl(u) ? 'profiles' : displayUrl(t),
         title: t.title, pinned: !!t.pinned, group: t.groupId || 0,
       };
     })
@@ -363,13 +450,14 @@ function loadInTab(tab, url) {
 function displayUrl(tab) {
   if (tab.pendingUrl) {
     return isStartUrl(tab.pendingUrl) ? '' : isStyleUrl(tab.pendingUrl) ? STYLE_ADDRESS
-      : isDownloadsUrl(tab.pendingUrl) ? DOWNLOADS_ADDRESS : tab.pendingUrl;
+      : isDownloadsUrl(tab.pendingUrl) ? DOWNLOADS_ADDRESS : isProfilesUrl(tab.pendingUrl) ? PROFILES_ADDRESS : tab.pendingUrl;
   }
   if (tab.wc.isDestroyed()) return '';
   const u = tab.wc.getURL();
   if (isStartUrl(u)) return '';
   if (isStyleUrl(u)) return STYLE_ADDRESS;
   if (isDownloadsUrl(u)) return DOWNLOADS_ADDRESS;
+  if (isProfilesUrl(u)) return PROFILES_ADDRESS;
   if (tab.errorUrl && u.startsWith('data:')) return tab.errorUrl;
   if (isTranslatedUrl(u)) return originalUrl(u);   // переведённая страница показывает свой настоящий адрес
   return u === 'about:blank' ? '' : u;
@@ -852,10 +940,13 @@ const GLASS_ALPHAS = [[0.85, 'Почти матовое'], [0.58, 'Обычна�
 // Курсоры: системный или один из нарисованных наборов (desktop/cursors.js)
 const cursorChoice = () => (cursors.ids().includes(settings.cursor) ? settings.cursor : 'system');
 
-function openStylePage() {
+function openStylePage(hash = '') {
+  if (typeof hash !== 'string') hash = '';
   const open = tabs.find(t => isStyleUrl(t.pendingUrl || (t.wc.isDestroyed() ? '' : t.wc.getURL())));
-  if (open) activateTab(open.id, true);
-  else createTab(STYLE_URL, { title: 'Стиль', index: tabs.findIndex(t => t.id === activeId) + 1 });
+  if (open) {
+    activateTab(open.id, true);
+    if (hash && !open.pendingUrl) open.wc.send('style:scroll', hash.slice(1));
+  } else createTab(STYLE_URL + hash, { title: 'Стиль', index: tabs.findIndex(t => t.id === activeId) + 1 });
 }
 
 function styleState() {
@@ -872,6 +963,8 @@ function styleState() {
     cursor: cursorChoice(),
     cursors: cursors.list(),
     darkSites: darkSitesOn() ? 'on' : 'off',
+    toolbar: toolbarView(),
+    profile: profiles.list.length > 1 ? activeProfile().name : '',
   };
 }
 
@@ -893,7 +986,7 @@ function applyCursor(wc) {
   cursorKeys.delete(wc);
   if (old) wc.removeInsertedCSS(old).catch(() => {});
   // Панель браузера и его собственные страницы получают упрощённые правила (см. cursors.js)
-  const own = wc === chrome?.webContents || isStartUrl(wc.getURL()) || isStyleUrl(wc.getURL()) || isDownloadsUrl(wc.getURL());
+  const own = wc === chrome?.webContents || isStartUrl(wc.getURL()) || isStyleUrl(wc.getURL()) || isDownloadsUrl(wc.getURL()) || isProfilesUrl(wc.getURL());
   const css = cursors.css(cursorChoice(), { ui: own });
   if (!css) return;
   wc.insertCSS(css, { cssOrigin: 'user' })
@@ -921,6 +1014,8 @@ ipcMain.handle('style:set', (e, key, value) => {
   else if (key === 'glassAlpha' && known(GLASS_ALPHAS) && glassOn()) setGlassAlpha(value);
   else if (key === 'cursor' && (value === 'system' || cursors.ids().includes(value))) setCursor(value);
   else if (key === 'darkSites' && ['on', 'off'].includes(value) && (value === 'on') !== darkSitesOn()) { toggleDarkSites(); return styleState(); }
+  else if (key === 'toolbar' && value && typeof value === 'object') { setToolbar(value === 'default' ? TOOLBAR_DEFAULT : value); return styleState(); }
+  else if (key === 'toolbar' && value === 'default') { setToolbar(TOOLBAR_DEFAULT); return styleState(); }
   notifyStylePages();
   return styleState();
 });
@@ -962,7 +1057,7 @@ function resetChromeCursor() {
 function layout() {
   if (!win) return;
   const { width, height } = win.getContentBounds();
-  const top = fullscreen ? 0 : CHROME_HEIGHT + (findOpen ? FIND_HEIGHT : 0);
+  const top = fullscreen ? 0 : CHROME_HEIGHT - (toolbar.bookmarksBar ? 0 : BOOKMARKS_HEIGHT) + (findOpen ? FIND_HEIGHT : 0);
   const h = Math.max(0, height - top);
   chrome.setVisible(!fullscreen);
   chrome.setBounds({ x: 0, y: 0, width, height: top });
@@ -1231,8 +1326,10 @@ function sendState() {
     downloadsActive: active.length,
     downloadsProgress: total ? Math.round((received / total) * 100) : null,
     hasDownloads: downloads.length > 0,
+    profile: profiles.list.length > 1 ? profileBadge(activeProfile()) : null,
   });
-  win.setTitle(t && t.title && !t.pendingUrl ? `${t.title} — ${APP_NAME}` : APP_NAME);
+  const who = profiles.list.length > 1 ? ` (${activeProfile().name})` : '';
+  win.setTitle(t && t.title && !t.pendingUrl ? `${t.title} — ${APP_NAME}${who}` : APP_NAME + who);
 }
 
 function focusAddress() {
@@ -1248,6 +1345,7 @@ function toUrl(input) {
   if (!text) return null;
   if (/^glass:\/\/style\/?$/i.test(text)) return STYLE_URL;
   if (/^glass:\/\/downloads\/?$/i.test(text)) return DOWNLOADS_URL;
+  if (/^glass:\/\/profiles\/?$/i.test(text)) return PROFILES_URL;
   if (/^(https?|file|about|data):/i.test(text)) return text;
   if (/^[a-z]:[\\/]/i.test(text)) return 'file:///' + text.replace(/\\/g, '/');
 
@@ -1477,6 +1575,210 @@ ipcMain.handle('downloads:clear', e => {
 });
 ipcMain.handle('downloads:folder', e => { if (fromDownloadsPage(e)) shell.openPath(app.getPath('downloads')); return true; });
 
+// ───────────────────────────── Профили: переключение и управление ─────────────────────────────
+
+const activeProfile = () => profiles.list.find(p => p.id === ACTIVE_PROFILE) || profiles.list[0];
+const profileHex = c => (PROFILE_COLORS.find(([id]) => id === c) || PROFILE_COLORS[0])[2];
+const profileBadge = p => ({ name: p.name, initial: (p.name.match(/[\p{L}\p{N}]/u) || ['?'])[0].toUpperCase(), hex: profileHex(p.color) });
+
+function profilesState() {
+  return {
+    palette: palette(),
+    max: MAX_PROFILES,
+    colors: PROFILE_COLORS.map(([id, name, hex]) => ({ id, name, hex })),
+    list: profiles.list.map(p => ({
+      id: p.id, name: p.name, color: p.color, ...profileBadge(p),
+      current: p.id === ACTIVE_PROFILE, isDefault: p.id === DEFAULT_PROFILE,
+    })),
+  };
+}
+
+function profilesChanged() {
+  saveProfiles();
+  updateJumpList();
+  sendState();
+  const st = profilesState();
+  tabs.filter(t => !t.pendingUrl && !t.wc.isDestroyed() && isProfilesUrl(t.wc.getURL()))
+    .forEach(t => t.wc.send('profiles:changed', st));
+}
+
+function openProfilesPage(hash = '') {
+  const open = tabs.find(t => isProfilesUrl(t.pendingUrl || (t.wc.isDestroyed() ? '' : t.wc.getURL())));
+  if (open) {
+    activateTab(open.id, true);
+    if (hash && !open.pendingUrl) open.wc.send('profiles:new');
+  } else createTab(PROFILES_URL + hash, { title: 'Профили', index: tabs.findIndex(t => t.id === activeId) + 1 });
+}
+
+function profileMenuItems() {
+  return [
+    ...profiles.list.map(p => ({
+      label: escMenu(p.name), type: 'radio', checked: p.id === ACTIVE_PROFILE,
+      click: () => { if (p.id !== ACTIVE_PROFILE) switchProfile(p.id); },
+    })),
+    { type: 'separator' },
+    { label: 'Добавить профиль…', enabled: profiles.list.length < MAX_PROFILES, click: () => openProfilesPage('#new') },
+    { label: 'Управление профилями…', click: () => openProfilesPage() },
+  ];
+}
+
+/** Открывает браузер в другом профиле: сохраняет вкладки этого профиля и перезапускается. */
+async function switchProfile(id) {
+  if (id === ACTIVE_PROFILE || !profiles.list.some(p => p.id === id)) return false;
+  if (tabs.some(t => t.incognito)
+    && !(await confirm('Закрыть вкладки инкогнито?', 'Браузер перезапустится в другом профиле, и вкладки инкогнито закроются.'))) return false;
+  profiles.current = id;
+  saveProfiles();
+  saveAll();
+  if (updater && updateState.state === 'ready') {   // обновление уже скачано: ставим его и открываемся в новом профиле
+    setImmediate(() => updater.quitAndInstall(false, true));
+    return true;
+  }
+  app.relaunch({ args: process.argv.slice(1).filter(a => !/^https?:\/\//i.test(a) && !a.startsWith(PROFILE_ARG)) });
+  app.quit();
+  return true;
+}
+
+function addProfile(name, color) {
+  name = profileName(name);
+  if (!name || profiles.list.length >= MAX_PROFILES) return null;
+  let id;
+  do id = Math.random().toString(36).slice(2, 10).replace(/[^a-z0-9]/g, '') || 'p';
+  while (id === DEFAULT_PROFILE || profiles.list.some(p => p.id === id) || profiles.trash.includes(id));
+  profiles.list.push({ id, name, color: profileColor(color) });
+  profilesChanged();
+  return id;
+}
+
+function updateProfile(id, name, color) {
+  const p = profiles.list.find(x => x.id === id);
+  name = profileName(name);
+  if (!p || !name) return false;
+  p.name = name;
+  p.color = profileColor(color);
+  profilesChanged();
+  return true;
+}
+
+function removeProfileFolder(id) {
+  try {
+    fs.rmSync(profileDir(id), { recursive: true, force: true, maxRetries: 3 });
+    return !fs.existsSync(profileDir(id));
+  } catch { return false; }
+}
+
+/** Удаляет профиль вместе с его входами на сайты, закладками и историей. Открытый и основной удалить нельзя. */
+async function deleteProfile(id) {
+  const p = profiles.list.find(x => x.id === id);
+  if (!p || id === DEFAULT_PROFILE || id === ACTIVE_PROFILE) return false;
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'warning', buttons: ['Удалить', 'Отмена'], defaultId: 1, cancelId: 1, title: APP_NAME,
+    message: `Удалить профиль «${p.name}»?`,
+    detail: 'Входы на сайты, закладки, история и вкладки этого профиля будут стёрты. Отменить это нельзя.',
+  });
+  if (response !== 0 || !profiles.list.includes(p)) return false;
+  profiles.list.splice(profiles.list.indexOf(p), 1);
+  if (!removeProfileFolder(id)) profiles.trash.push(id);   // файл занят — сотрём при следующем запуске
+  profilesChanged();
+  return true;
+}
+
+function emptyProfileTrash() {
+  if (!profiles.trash.length) return;
+  profiles.trash = profiles.trash.filter(id => id === ACTIVE_PROFILE || profiles.list.some(p => p.id === id) ? false : !removeProfileFolder(id));
+  saveProfiles();
+}
+
+// ───── Панель задач Windows: значок профиля и профили в меню значка ─────
+
+function setProfileOverlay(dataUrl) {
+  if (!win || process.platform !== 'win32' || typeof win.setOverlayIcon !== 'function') return;
+  try {
+    if (profiles.list.length < 2 || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/png;base64,') || dataUrl.length > 200000) {
+      win.setOverlayIcon(null, '');
+      return;
+    }
+    const img = nativeImage.createFromDataURL(dataUrl);
+    win.setOverlayIcon(img.isEmpty() ? null : img, img.isEmpty() ? '' : `Профиль: ${activeProfile().name}`);
+  } catch { /* значок не обязателен */ }
+}
+
+function updateJumpList() {
+  if (process.platform !== 'win32') return;
+  try {
+    // Пока профиль один, меню значка не меняем
+    const tasks = profiles.list.length < 2 ? [] : profiles.list.map(p => ({
+      program: process.execPath,
+      arguments: `${app.isPackaged ? '' : `"${app.getAppPath()}" `}${PROFILE_ARG}${p.id}`,
+      title: p.id === ACTIVE_PROFILE ? `${p.name} (открыт)` : p.name,
+      description: `Открыть Glassbrowser в профиле «${p.name}»`,
+      iconPath: process.execPath,
+      iconIndex: 0,
+    }));
+    app.setUserTasks(tasks);
+  } catch { /* меню значка недоступно */ }
+}
+
+// ───── Панель инструментов: какие кнопки видны и в каком порядке (у каждого профиля своя) ─────
+
+const TOOLBAR_BUTTONS = [
+  ['back', 'Назад'], ['forward', 'Вперёд'], ['reload', 'Обновить'], ['home', 'Домашняя страница'],
+  ['address', 'Адресная строка'], ['shot', 'Снимок страницы'], ['split', 'Параллельный просмотр'], ['downloads', 'Загрузки'],
+];
+const TOOLBAR_ADDRESS_ICONS = [
+  ['shield', 'Блокировка рекламы'], ['reader', 'Режим чтения'], ['speak', 'Читать вслух'],
+  ['translate', 'Перевод'], ['star', 'Добавить в закладки'],
+];
+const TOOLBAR_DEFAULT = { order: TOOLBAR_BUTTONS.map(([id]) => id), hidden: [], bookmarksBar: true };
+let toolbar = { ...TOOLBAR_DEFAULT };
+
+function normalizeToolbar(t) {
+  const ids = TOOLBAR_BUTTONS.map(([id]) => id);
+  const order = (Array.isArray(t?.order) ? t.order : []).filter((id, i, a) => ids.includes(id) && a.indexOf(id) === i);
+  for (const id of ids) if (!order.includes(id)) order.splice(Math.min(ids.indexOf(id), order.length), 0, id);
+  const hideable = [...ids.filter(id => id !== 'address'), ...TOOLBAR_ADDRESS_ICONS.map(([id]) => id)];
+  const hidden = (Array.isArray(t?.hidden) ? t.hidden : []).filter((id, i, a) => hideable.includes(id) && a.indexOf(id) === i);
+  return { order, hidden, bookmarksBar: t?.bookmarksBar !== false };
+}
+
+function toolbarView() {
+  return {
+    ...toolbar,
+    buttons: TOOLBAR_BUTTONS.map(([id, label]) => ({ id, label })),
+    addressIcons: TOOLBAR_ADDRESS_ICONS.map(([id, label]) => ({ id, label })),
+    isDefault: JSON.stringify(toolbar) === JSON.stringify(normalizeToolbar(TOOLBAR_DEFAULT)),
+  };
+}
+
+function setToolbar(next) {
+  const before = toolbar.bookmarksBar;
+  toolbar = normalizeToolbar(next);
+  saveLater('toolbar.json', toolbar, 300);
+  chromeSend('toolbar', toolbarView());
+  if (before !== toolbar.bookmarksBar) layout();
+  notifyStylePages();
+}
+
+function toolbarMenuItems() {
+  return [
+    { label: 'Показывать панель закладок', type: 'checkbox', checked: toolbar.bookmarksBar, click: () => setToolbar({ ...toolbar, bookmarksBar: !toolbar.bookmarksBar }) },
+    { label: 'Настроить панель инструментов…', click: () => openStylePage('#toolbar') },
+    { label: 'Вернуть как было', enabled: !toolbarView().isDefault, click: () => setToolbar(TOOLBAR_DEFAULT) },
+  ];
+}
+
+const fromProfilesPage = e => { try { return isProfilesUrl(e.senderFrame?.url); } catch { return false; } };
+ipcMain.handle('profiles:get', e => (fromProfilesPage(e) ? profilesState() : null));
+ipcMain.handle('profiles:switch', (e, id) => (fromProfilesPage(e) ? switchProfile(String(id)) : false));
+ipcMain.handle('profiles:add', (e, name, color, open) => {
+  if (!fromProfilesPage(e)) return null;
+  const id = addProfile(name, String(color));
+  if (id && open) setImmediate(() => switchProfile(id));
+  return id;
+});
+ipcMain.handle('profiles:update', (e, id, name, color) => (fromProfilesPage(e) ? updateProfile(String(id), name, String(color)) : false));
+ipcMain.handle('profiles:delete', (e, id) => (fromProfilesPage(e) ? deleteProfile(String(id)) : false));
+
 // ───────────────────────────── Меню ─────────────────────────────
 
 function popup(template, x, y) {
@@ -1498,6 +1800,7 @@ function mainMenuTemplate() {
   return [
     { label: 'Новая вкладка', accelerator: 'Ctrl+T', click: newTabFocused },
     { label: 'Новая вкладка инкогнито', accelerator: 'Ctrl+Shift+N', click: newIncognitoTab },
+    { label: `Профиль: ${escMenu(activeProfile().name)}`, submenu: profileMenuItems() },
     { label: 'Восстановить закрытую вкладку', accelerator: 'Ctrl+Shift+T', enabled: closedTabs.length > 0, click: reopenClosedTab },
     { type: 'separator' },
     { label: 'История', accelerator: 'Ctrl+H', submenu: historyItems() },
@@ -1540,7 +1843,8 @@ function mainMenuTemplate() {
     { label: pipMenuLabel(activeTab()), accelerator: 'Ctrl+Shift+P', enabled: canPip(activeTab()), click: () => togglePip() },
     { label: 'Печать…', accelerator: 'Ctrl+P', click: () => activeTab()?.wc.print() },
     { label: 'Во весь экран', accelerator: 'F11', click: () => setFullscreen(!fullscreen) },
-    { label: 'Стиль…', click: openStylePage },
+    { label: 'Стиль…', click: () => openStylePage() },
+    { label: 'Панель инструментов', submenu: toolbarMenuItems() },
     {
       label: 'Блокировка рекламы', type: 'checkbox', checked: settings.adblock !== false, click: toggleAdblock,
     },
@@ -2420,6 +2724,9 @@ const commands = {
   toggleTranslate: () => toggleTranslate(),
   screenshotMenu: (x, y) => popup(screenshotMenuItems(), x, y),
   togglePip: () => togglePip(),
+  profileMenu: (x, y) => popup(profileMenuItems(), x, y),
+  profileIcon: dataUrl => setProfileOverlay(dataUrl),
+  toolbarMenu: (x, y) => popup(toolbarMenuItems(), x, y),
 
   openBookmark: (i, inNewTab) => {
     const b = bookmarks[i];

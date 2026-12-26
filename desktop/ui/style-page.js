@@ -65,6 +65,7 @@ function option(group, id, current, key, build, disabled = false) {
 
 function render(s) {
   state = s;
+  renderToolbar(s.toolbar, s.profile);
   document.documentElement.dataset.palette = s.palette;
   const dark = matchMedia('(prefers-color-scheme: dark)').matches;
 
@@ -142,7 +143,72 @@ function render(s) {
   }
 }
 
+// ───── Панель инструментов ─────
+
+async function saveToolbar(t) {
+  const next = await api.set('toolbar', { order: t.order, hidden: t.hidden, bookmarksBar: t.bookmarksBar });
+  if (next) render(next);
+}
+
+function checkRow(label, checked, onToggle, extra) {
+  const row = el('div', 'tb-row');
+  const lab = el('label', 'tb-check');
+  const box = el('input');
+  box.type = 'checkbox';
+  box.checked = checked;
+  if (onToggle) box.addEventListener('change', () => onToggle(box.checked));
+  else box.disabled = true;
+  lab.append(box, el('span', '', label));
+  row.append(lab);
+  if (extra) row.append(extra);
+  return row;
+}
+
+function renderToolbar(t, profile) {
+  if (!t) return;
+  $('toolbar-note').textContent = 'Какие кнопки видны и в каком порядке. Стрелками кнопку можно передвинуть, в том числе на другую сторону от адресной строки.'
+    + (profile ? ` Эти настройки — только для профиля «${profile}».` : ' У каждого профиля своя панель.');
+  const names = Object.fromEntries(t.buttons.map(b => [b.id, b.label]));
+  const hidden = new Set(t.hidden);
+  const list = $('tb-buttons');
+  list.replaceChildren();
+  t.order.forEach((id, i) => {
+    const moves = el('span', 'tb-moves');
+    for (const [dir, label, title] of [[-1, '↑', 'Левее'], [1, '↓', 'Правее']]) {
+      const b = el('button', 'tb-move', label);
+      b.type = 'button';
+      b.title = title;
+      b.disabled = i + dir < 0 || i + dir >= t.order.length;
+      b.addEventListener('click', () => {
+        const order = [...t.order];
+        order.splice(i + dir, 0, ...order.splice(i, 1));
+        saveToolbar({ ...t, order });
+      });
+      moves.append(b);
+    }
+    const toggle = id === 'address' ? null : on => saveToolbar({ ...t, hidden: on ? t.hidden.filter(x => x !== id) : [...t.hidden, id] });
+    const row = checkRow(id === 'address' ? `${names[id]} (всегда видна)` : names[id], !hidden.has(id), toggle, moves);
+    if (id === 'address') row.classList.add('tb-address');
+    list.append(row);
+  });
+  const addr = $('tb-address');
+  addr.replaceChildren();
+  for (const b of t.addressIcons) {
+    addr.append(checkRow(b.label, !hidden.has(b.id), on => saveToolbar({ ...t, hidden: on ? t.hidden.filter(x => x !== b.id) : [...t.hidden, b.id] })));
+  }
+  const extra = $('tb-extra');
+  extra.replaceChildren(checkRow('Панель закладок', t.bookmarksBar, on => saveToolbar({ ...t, bookmarksBar: on })));
+  $('tb-reset').disabled = t.isDefault;
+}
+
+$('tb-reset').addEventListener('click', async () => { const next = await api.set('toolbar', 'default'); if (next) render(next); });
+if (api.onScroll) api.onScroll(id => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+
 $('try-link').addEventListener('click', e => e.preventDefault());
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (state) render(state); });
 api.onChange(render);
-api.get().then(s => { if (s) render(s); });
+api.get().then(s => {
+  if (!s) return;
+  render(s);
+  if (location.hash.length > 1) document.getElementById(location.hash.slice(1))?.scrollIntoView({ block: 'start' });
+});

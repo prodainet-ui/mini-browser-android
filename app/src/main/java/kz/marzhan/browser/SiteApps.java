@@ -51,6 +51,7 @@ import java.util.concurrent.Executors;
 final class SiteApps {
     static final String EXTRA_ID = "kz.marzhan.browser.SITE_ID";
     static final String EXTRA_NAME = "kz.marzhan.browser.SITE_NAME";
+    static final String EXTRA_PROFILE = "kz.marzhan.browser.SITE_PROFILE";
     private static final int ICON_PX = 432;   // адаптивный значок 108 dp × 4
 
     private SiteApps() {
@@ -135,7 +136,12 @@ final class SiteApps {
 
         // Ищем чёткий значок сайта в фоне и подменяем картинку, когда он найдётся
         String ua = view.getSettings().getUserAgentString();
-        String cookies = CookieManager.getInstance().getCookie(url);
+        // Вход на сайт — в открытом профиле браузера
+        String webProfile = Profiles.webProfile(activity);
+        CookieManager cm = webProfile != null && Profiles.supported()
+                ? androidx.webkit.ProfileStore.getInstance().getOrCreateProfile(webProfile).getCookieManager()
+                : CookieManager.getInstance();
+        String cookies = cm.getCookie(url);
         Handler main = new Handler(Looper.getMainLooper());
         view.evaluateJavascript(PAGE_INFO_JS, json -> Executors.newSingleThreadExecutor().execute(() -> {
             String[] better = new String[1];
@@ -166,7 +172,8 @@ final class SiteApps {
                 .setAction(Intent.ACTION_VIEW)
                 .setData(Uri.parse(url))
                 .putExtra(EXTRA_ID, id)
-                .putExtra(EXTRA_NAME, name);
+                .putExtra(EXTRA_NAME, name)
+                .putExtra(EXTRA_PROFILE, Profiles.current(activity));   // открывается в профиле, где установлен
         ShortcutInfo info = new ShortcutInfo.Builder(activity, "site-" + id)
                 .setShortLabel(name)
                 .setLongLabel(name)

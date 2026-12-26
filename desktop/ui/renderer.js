@@ -57,6 +57,7 @@ api.on('glass', (on, alpha) => {
   if (typeof alpha === 'number') document.documentElement.style.setProperty('--ga', String(alpha));
 });
 api.on('palette', id => { document.documentElement.dataset.palette = id || 'default'; });
+api.on('toolbar', applyToolbar);
 api.on('bookmarks', list => { bookmarks = list || []; renamingIndex = null; renderBookmarks(); });
 api.on('focus-address', () => { dirty = false; address.focus(); address.select(); });
 api.on('find-open', () => {
@@ -119,6 +120,7 @@ function openPopup(anchor, which) {
 function render() {
   if (!state) return;
   renderTabs();
+  renderProfile();
 
   $('back').disabled = !state.canBack;
   $('forward').disabled = !state.canForward;
@@ -358,6 +360,15 @@ $('split').addEventListener('click', () => api.send('toggleSplit'));
 $('shot').addEventListener('click', e => { const r = e.currentTarget.getBoundingClientRect(); api.send('screenshotMenu', Math.round(r.left), Math.round(r.bottom + 2)); });
 $('shield').addEventListener('click', e => { const r = e.currentTarget.getBoundingClientRect(); api.send('shieldMenu', Math.round(r.left), Math.round(r.bottom + 2)); });
 $('menu').addEventListener('click', e => openPopup(e.currentTarget, 'menu'));
+$('profile').addEventListener('click', e => { const r = e.currentTarget.getBoundingClientRect(); api.send('profileMenu', Math.round(r.left), Math.round(r.bottom + 2)); });
+// Правый щелчок по свободному месту панели — настройка панели инструментов
+for (const bar of [$('nav'), $('bookmarks')]) {
+  bar.addEventListener('contextmenu', e => {
+    if (e.target.closest('input, .bm, #omnibox, button')) return;
+    e.preventDefault();
+    api.send('toolbarMenu', e.clientX, e.clientY);
+  });
+}
 $('downloads').addEventListener('click', e => openPopup(e.currentTarget, 'downloads'));
 $('update').addEventListener('click', () => api.send('installUpdate'));
 
@@ -483,3 +494,57 @@ $('find-prev').addEventListener('click', () => findInput.value && api.send('find
 $('find-close').addEventListener('click', () => api.send('findClose'));
 
 renderBookmarks();
+
+// ───────────────────────────── Панель инструментов и профиль ─────────────────────────────
+
+// Порядок и видимость кнопок задаёт пользователь (вкладка «Стиль» → «Панель инструментов»)
+const TOOLBAR_EL = { back: 'back', forward: 'forward', reload: 'reload', home: 'home', address: 'omnibox', shot: 'shot', split: 'split', downloads: 'downloads' };
+function applyToolbar(t) {
+  if (!t) return;
+  const nav = $('nav');
+  const hidden = new Set(t.hidden || []);
+  for (const id of t.order || []) {
+    const el = $(TOOLBAR_EL[id]);
+    if (!el) continue;
+    nav.insertBefore(el, $('update'));
+    el.classList.toggle('user-hidden', hidden.has(id));
+  }
+  for (const id of ['shield', 'reader', 'speak', 'translate', 'star']) $(id).classList.toggle('user-hidden', hidden.has(id));
+  $('bookmarks').classList.toggle('user-hidden', t.bookmarksBar === false);
+}
+
+// Значок профиля рядом с меню и на панели задач Windows (виден, когда профилей больше одного)
+let profileKey = '';
+function renderProfile() {
+  const p = state.profile;
+  const b = $('profile');
+  b.hidden = !p;
+  const key = p ? `${p.initial}|${p.hex}|${p.name}` : '';
+  if (key === profileKey) return;
+  profileKey = key;
+  if (!p) { api.send('profileIcon', null); return; }
+  b.textContent = p.initial;
+  b.style.setProperty('--pf', p.hex);
+  b.title = `Профиль: ${p.name}`;
+  api.send('profileIcon', profileIconUrl(p));
+}
+
+function profileIconUrl(p) {
+  const size = 32;
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  g.fillStyle = p.hex;
+  g.beginPath();
+  g.arc(size / 2, size / 2, size / 2 - 1, 0, Math.PI * 2);
+  g.fill();
+  g.lineWidth = 2;
+  g.strokeStyle = '#ffffff';
+  g.stroke();
+  g.fillStyle = '#ffffff';
+  g.font = '600 19px "Segoe UI", system-ui, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(p.initial, size / 2, size / 2 + 1);
+  return c.toDataURL('image/png');
+}

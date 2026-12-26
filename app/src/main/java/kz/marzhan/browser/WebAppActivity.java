@@ -76,6 +76,7 @@ public class WebAppActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(bg);
         web = new WebView(this);
+        useProfile(intent.getStringExtra(SiteApps.EXTRA_PROFILE));
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
         setLightBars(!dark());
@@ -92,7 +93,7 @@ public class WebAppActivity extends Activity {
         s.setAllowFileAccess(false);
         // Как в Glassbrowser: без «; wv», иначе некоторые сайты (вход Google) не пускают
         s.setUserAgentString(s.getUserAgentString().replace("; wv)", ")").replaceAll("Version/\\d+(\\.\\d+)* ", ""));
-        CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
+        cookieManager().setAcceptThirdPartyCookies(web, true);
         if (dark()) web.setBackgroundColor(bg);
 
         web.setWebViewClient(new Client());
@@ -119,7 +120,7 @@ public class WebAppActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        CookieManager.getInstance().flush();
+        cookieManager().flush();
         if (web != null) web.onPause();
     }
 
@@ -154,6 +155,23 @@ public class WebAppActivity extends Activity {
             fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
             fileCallback = null;
         }
+    }
+
+    private String webProfile;   // профиль WebView, из которого установлен сайт (null — основной)
+
+    /** Входы на сайты того профиля Glassbrowser, из которого сайт установили (если профиль ещё есть). */
+    private void useProfile(String id) {
+        if (id == null || Profiles.DEFAULT.equals(id) || !Profiles.supported()) return;
+        if (Profiles.find(Profiles.list(this), id) == null) return;   // профиль удалён — откроется в основном
+        webProfile = "p_" + id;
+        androidx.webkit.ProfileStore.getInstance().getOrCreateProfile(webProfile);
+        androidx.webkit.WebViewCompat.setProfile(web, webProfile);
+    }
+
+    private CookieManager cookieManager() {
+        return webProfile != null
+                ? androidx.webkit.ProfileStore.getInstance().getOrCreateProfile(webProfile).getCookieManager()
+                : CookieManager.getInstance();
     }
 
     private boolean dark() {
