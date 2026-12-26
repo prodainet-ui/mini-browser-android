@@ -2,6 +2,15 @@ package kz.marzhan.browser;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.PendingIntent;
+import android.app.PictureInPictureParams;
+import android.app.RemoteAction;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.graphics.drawable.Icon;
+import android.os.SystemClock;
+import android.util.Rational;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ActivityNotFoundException;
@@ -183,7 +192,7 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (splitShown()) showPages();   // повернули экран: страницы встают рядом или одна над другой
+        if (splitShown() && pipTab == null) showPages();   // повернули экран: страницы встают рядом или одна над другой
         if (!"system".equals(Store.theme(this))) return;
         boolean dark = (newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
         if (dark != startedDark) recreate();
@@ -550,6 +559,15 @@ public class MainActivity extends Activity {
             newTab(url, true);
         }
         intent.setAction(null); // не открывать повторно при пересоздании
+    }
+
+    // ───── Видео в маленьком окне: если закрыли окошко крестиком, звук не должен играть дальше ─────
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        if (pipActive || SystemClock.uptimeMillis() - pipEndedAt < 2000) pauseVideo(pipLastTab);
+        pipActive = false;
     }
 
     @Override
@@ -1428,6 +1446,7 @@ public class MainActivity extends Activity {
             ((FrameLayout) getWindow().getDecorView()).addView(view, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             setSystemBarsHidden(true);
+            rememberFullscreenRatio();
         }
 
         @Override
@@ -1636,7 +1655,7 @@ public class MainActivity extends Activity {
             M_UPDATE = 13, M_PERF = 14,
             M_INCOG = 15, M_ADBLOCK = 16, M_AD_SITE = 17, M_COOKIE = 18, M_STYLE = 19, M_READER = 20,
             M_SPLIT = 21, M_SPLIT_SWAP = 22, M_SHOT = 23, M_SPEAK = 24,
-            M_PIN = 25, M_MUTE = 26, M_TRANSLATE = 27, M_QR = 28, M_DARK = 29, M_DARK_SITE = 30;
+            M_PIN = 25, M_MUTE = 26, M_TRANSLATE = 27, M_QR = 28, M_DARK = 29, M_DARK_SITE = 30, M_PIP = 31;
     private static final int M_INSTALL_SITE = 60;
 
     private void showMenu(View anchor) {
@@ -1659,6 +1678,7 @@ public class MainActivity extends Activity {
         m.add(0, M_SPLIT, 5, "Параллельный просмотр").setCheckable(true).setChecked(splitShown());
         if (splitShown()) m.add(0, M_SPLIT_SWAP, 5, "Поменять страницы местами");
         m.add(0, M_SHOT, 5, "Снимок страницы").setEnabled(current != null && current.pendingUrl == null);
+        m.add(0, M_PIP, 5, "Видео в маленьком окне").setEnabled(web && current.pendingUrl == null);
         m.add(0, M_TRANSLATE, 5, "Перевести на русский").setCheckable(true)
                 .setChecked(current != null && current.pendingUrl == null && isTranslated(current.view.getUrl()))
                 .setEnabled(canTranslate(current));
@@ -1700,6 +1720,7 @@ public class MainActivity extends Activity {
                 case M_SPLIT: toggleSplit(); break;
                 case M_SPLIT_SWAP: swapSplit(); break;
                 case M_SHOT: takeScreenshot(); break;
+                case M_PIP: startPip(); break;
                 case M_TRANSLATE: toggleTranslate(); break;
                 case M_QR: showQr(); break;
                 case M_INSTALL_SITE: SiteApps.install(this, current.view, current.title, current.favicon); break;
@@ -2813,6 +2834,229 @@ public class MainActivity extends Activity {
         splitBtn.setContentDescription(on ? "Закрыть параллельный просмотр" : "Параллельный просмотр");
     }
 
+    // ───────────────────────────── Видео в маленьком окне ─────────────────────────────
+    // «Картинка в картинке» Android: окно браузера сжимается в плавающее окошко поверх
+    // других приложений. Чтобы в окошке было только видео, страница на это время
+    // растягивает видео (или встроенный плеер) на весь экран и прячет остальное,
+    // а адресная строка и панели убираются. Видео во весь экран уходит в окошко само,
+    // если нажать «Домой».
+
+    static final String PIP_ACTION = "kz.marzhan.browser.PIP_PLAY";
+    private FrameLayout pipFrame;          // во время окошка здесь лежит только страница с видео
+    private Tab pipTab;                    // вкладка, чьё видео в окошке
+    private Tab pipLastTab;
+    private boolean pipStyled;             // страница растянула видео на всё окно
+    private boolean pipActive;
+    private long pipEndedAt;
+    private boolean pipVideo, pipPlaying;  // в окошке видео, которым можно управлять, и оно играет
+    private int fsVideoW = 16, fsVideoH = 9;
+    private BroadcastReceiver pipReceiver;
+
+    // Найти видео (играющее или самое большое на экране) и растянуть его на всё окно
+    private static final String PIP_SCRIPT = "(function(){"
+            + "var g=window.__gbPip; if(g&&g.on) g.restore();"
+            + "var vw=innerWidth,vh=innerHeight,best=null,bs=0;"
+            + "function vis(el){var r=el.getBoundingClientRect();"
+            + "return [Math.max(0,Math.min(r.right,vw)-Math.max(r.left,0)),Math.max(0,Math.min(r.bottom,vh)-Math.max(r.top,0)),r];}"
+            + "var vs=document.querySelectorAll('video');"
+            + "for(var i=0;i<vs.length;i++){var v=vs[i],a=vis(v),area=a[0]*a[1];"
+            + "var playing=!v.paused&&!v.ended&&v.readyState>2,ready=v.readyState>0||!!(v.currentSrc||v.src);"
+            + "if(!ready||(!playing&&area<2500))continue;"
+            + "var sc=(playing?1e8:0)+area;if(sc>bs){bs=sc;best=v;}}"
+            + "var ratio=null,video=null;"
+            + "if(best){video=best;if(best.videoWidth&&best.videoHeight)ratio=[best.videoWidth,best.videoHeight];}"
+            + "else{var fs=document.querySelectorAll('iframe');"
+            + "for(var j=0;j<fs.length;j++){var b=vis(fs[j]),ar=b[0]*b[1];if(ar>bs&&ar>20000){bs=ar;best=fs[j];ratio=[Math.round(b[2].width),Math.round(b[2].height)];}}}"
+            + "if(!best)return {none:true};"
+            + "var root=document.documentElement,anc=[];"
+            + "for(var p=best.parentElement;p&&p!==root;p=p.parentElement){var cs=getComputedStyle(p);"
+            + "if(cs.transform!=='none'||cs.filter!=='none'||cs.perspective!=='none'||(cs.contain&&cs.contain!=='none')"
+            + "||(cs.willChange||'').indexOf('transform')>=0||(cs.backdropFilter&&cs.backdropFilter!=='none')){p.classList.add('__gbpip-anc');anc.push(p);}}"
+            + "best.classList.add('__gbpip-target');"
+            + "var st=document.createElement('style');"
+            + "st.textContent='html.__gbpip *{visibility:hidden!important}'"
+            + "+'html.__gbpip .__gbpip-target,html.__gbpip .__gbpip-target *{visibility:visible!important}'"
+            + "+'html.__gbpip,html.__gbpip body{background:#000!important;overflow:hidden!important}'"
+            + "+'html.__gbpip .__gbpip-anc{transform:none!important;filter:none!important;perspective:none!important;contain:none!important;will-change:auto!important;backdrop-filter:none!important}'"
+            + "+'html.__gbpip .__gbpip-target{position:fixed!important;left:0!important;top:0!important;right:auto!important;bottom:auto!important;'"
+            + "+'width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;min-width:0!important;min-height:0!important;'"
+            + "+'margin:0!important;padding:0!important;border:0!important;transform:none!important;z-index:2147483647!important;'"
+            + "+'background:#000!important;object-fit:contain!important;opacity:1!important}';"
+            + "(document.head||root).appendChild(st);root.classList.add('__gbpip');"
+            + "var sx=scrollX,sy=scrollY;"
+            + "window.__gbPip={on:true,video:video,restore:function(){"
+            + "root.classList.remove('__gbpip');best.classList.remove('__gbpip-target');"
+            + "anc.forEach(function(x){x.classList.remove('__gbpip-anc');});st.remove();scrollTo(sx,sy);this.on=false;}};"
+            + "return {ratio:ratio,video:!!video,playing:!!video&&!video.paused&&!video.ended};"
+            + "})()";
+
+    // Пауза или продолжение — кнопка в окошке
+    private static final String PIP_TOGGLE_SCRIPT = "(function(){var g=window.__gbPip,v=g&&g.on?g.video:null;"
+            + "if(!v){var f=document.fullscreenElement||document.webkitFullscreenElement;"
+            + "if(f)v=f.tagName==='VIDEO'?f:f.querySelector('video');}"
+            + "if(!v){var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++)if(!vs[i].paused){v=vs[i];break;}if(!v)v=vs[0];}"
+            + "if(!v)return 'none';if(v.paused)v.play();else v.pause();return v.paused?'paused':'playing';})()";
+
+    // Размер видео, которое открыто во весь экран
+    private static final String FS_RATIO_SCRIPT = "(function(){var f=document.fullscreenElement||document.webkitFullscreenElement;"
+            + "var v=f&&(f.tagName==='VIDEO'?f:f.querySelector('video'));"
+            + "if(!v){var vs=document.querySelectorAll('video');for(var i=0;i<vs.length;i++)if(!vs[i].paused){v=vs[i];break;}}"
+            + "return v&&v.videoWidth&&v.videoHeight?[v.videoWidth,v.videoHeight]:null;})()";
+
+    private boolean pipSupported() {
+        return getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+
+    /** Пункт меню «Видео в маленьком окне». */
+    private void startPip() {
+        if (!pipSupported()) { toast("Этот телефон не умеет показывать видео в маленьком окне"); return; }
+        if (customView != null) { enterFullscreenPip(); return; }
+        Tab t = current;
+        if (t == null || t.pendingUrl != null || t.closed) return;
+        t.view.evaluateJavascript(PIP_SCRIPT, value -> {
+            JSONObject o = null;
+            try { o = new JSONObject(value); } catch (Exception ignored) { }
+            if (o == null || o.optBoolean("none")) {
+                toast("На странице не нашлось видео. Запустите видео и попробуйте ещё раз");
+                return;
+            }
+            if (t != current || t.closed) { t.view.evaluateJavascript("window.__gbPip && window.__gbPip.restore()", null); return; }
+            JSONArray r = o.optJSONArray("ratio");
+            int w = r != null ? r.optInt(0, 16) : 16, h = r != null ? r.optInt(1, 9) : 9;
+            pipTab = t;
+            pipLastTab = t;
+            pipStyled = true;
+            pipVideo = o.optBoolean("video");
+            pipPlaying = o.optBoolean("playing");
+            showPipFrame(t);
+            if (!enterPip(w, h)) restorePip();
+        });
+    }
+
+    /** Видео во весь экран (кнопка самого плеера) — в окошко уходит как есть. */
+    private void enterFullscreenPip() {
+        if (current == null || customView == null) return;
+        pipTab = current;
+        pipLastTab = current;
+        pipStyled = false;
+        pipVideo = true;
+        pipPlaying = true;
+        enterPip(fsVideoW, fsVideoH);
+    }
+
+    private void rememberFullscreenRatio() {
+        fsVideoW = 16;
+        fsVideoH = 9;
+        Tab t = current;
+        if (t == null) return;
+        // плеер переходит во весь экран не сразу — спрашиваем размер видео чуть позже
+        idleHandler.postDelayed(() -> {
+            if (customView == null || t.closed) return;
+            t.view.evaluateJavascript(FS_RATIO_SCRIPT, value -> {
+                try {
+                    JSONArray a = new JSONArray(value);
+                    if (a.optInt(0) > 0 && a.optInt(1) > 0) { fsVideoW = a.optInt(0); fsVideoH = a.optInt(1); }
+                } catch (Exception ignored) { }   // видео во встроенном плеере другого сайта — оставляем 16:9
+            });
+        }, 400);
+    }
+
+    /** Нажали «Домой», пока видео во весь экран, — видео продолжает играть в окошке. */
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (customView != null && pipSupported() && !isInPictureInPictureMode()) enterFullscreenPip();
+    }
+
+    /** На время окошка в окне остаётся только страница с видео — без адресной строки и панелей. */
+    private void showPipFrame(Tab t) {
+        if (pipFrame == null) {
+            pipFrame = new FrameLayout(this);
+            pipFrame.setBackgroundColor(0xFF000000);
+        }
+        detach(pipFrame);
+        pipFrame.removeAllViews();
+        detach(t.view);
+        pipFrame.addView(t.view, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        ((FrameLayout) getWindow().getDecorView()).addView(pipFrame, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    private boolean enterPip(int w, int h) {
+        if (w <= 0 || h <= 0) { w = 16; h = 9; }
+        double q = (double) w / h;   // Android разрешает пропорции окошка от 1:2,39 до 2,39:1
+        if (q > 2.39) { w = 239; h = 100; } else if (q < 1 / 2.39) { w = 100; h = 239; }
+        registerPipReceiver();
+        try {
+            boolean ok = enterPictureInPictureMode(new PictureInPictureParams.Builder()
+                    .setAspectRatio(new Rational(w, h)).setActions(pipActions()).build());
+            if (!ok) toast("Разрешите «Картинка в картинке» для Glassbrowser в настройках телефона");
+            return ok;
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            toast("Разрешите «Картинка в картинке» для Glassbrowser в настройках телефона");
+            return false;
+        }
+    }
+
+    private List<RemoteAction> pipActions() {
+        List<RemoteAction> list = new ArrayList<>();
+        if (!pipVideo) return list;   // встроенный плеер другого сайта: управлять им можно, только развернув окно
+        PendingIntent pi = PendingIntent.getBroadcast(this, 31, new Intent(PIP_ACTION).setPackage(getPackageName()),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        String label = pipPlaying ? "Пауза" : "Продолжить";
+        list.add(new RemoteAction(Icon.createWithResource(this,
+                pipPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play), label, label, pi));
+        return list;
+    }
+
+    private void registerPipReceiver() {
+        if (pipReceiver != null) return;
+        pipReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent intent) { togglePipPlay(); }
+        };
+        IntentFilter filter = new IntentFilter(PIP_ACTION);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(pipReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(pipReceiver, filter);
+    }
+
+    private void togglePipPlay() {
+        Tab t = pipTab != null ? pipTab : current;
+        if (t == null || t.closed) return;
+        t.view.evaluateJavascript(PIP_TOGGLE_SCRIPT, value -> {
+            if (value == null || value.contains("none")) return;
+            pipPlaying = value.contains("playing");
+            if (isInPictureInPictureMode()) {
+                try { setPictureInPictureParams(new PictureInPictureParams.Builder().setActions(pipActions()).build()); }
+                catch (IllegalStateException | IllegalArgumentException ignored) { }
+            }
+        });
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean inPip, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(inPip, newConfig);
+        pipActive = inPip;
+        if (inPip) return;
+        pipEndedAt = SystemClock.uptimeMillis();   // развернули окно или закрыли окошко
+        restorePip();
+    }
+
+    /** Окошко закрыто — страница и панели возвращаются как были. */
+    private void restorePip() {
+        Tab t = pipTab;
+        pipTab = null;
+        if (pipFrame != null) { pipFrame.removeAllViews(); detach(pipFrame); }
+        if (t != null && pipStyled && !t.closed) t.view.evaluateJavascript("window.__gbPip && window.__gbPip.restore()", null);
+        pipStyled = false;
+        showPages();
+    }
+
+    private void pauseVideo(Tab t) {
+        if (t == null || t.closed) return;
+        t.view.evaluateJavascript("document.querySelectorAll('video,audio').forEach(function(v){try{v.pause();}catch(e){}})", null);
+    }
+
     // ───────────────────────────── Кнопка «Назад» ─────────────────────────────
 
     @Override
@@ -2849,6 +3093,7 @@ public class MainActivity extends Activity {
         if (tts != null) { tts.stop(); tts.shutdown(); tts = null; }
         for (Tab t : tabs) t.view.destroy();
         if (updater != null) updater.unregister();
+        if (pipReceiver != null) { try { unregisterReceiver(pipReceiver); } catch (IllegalArgumentException ignored) { } pipReceiver = null; }
         idleHandler.removeCallbacks(idleCheck);
         super.onDestroy();
     }
