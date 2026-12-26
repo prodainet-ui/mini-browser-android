@@ -1,0 +1,36 @@
+/* Страница профилей (glass://profiles). Цвета и тема — из style-page.css. */
+.pf-list { margin: 0 -20px; }
+.pf-item { display: flex; align-items: center; gap: 14px; padding: 12px 20px; border-top: 1px solid var(--line); }
+.pf-item:first-child { border-top: 0; }
+.pf-avatar {
+  width: 40px; height: 40px; flex: none; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  color: #fff; font-size: 17px; font-weight: 600; background: var(--pf, #1a73e8);
+}
+.pf-main { flex: 1; min-width: 0; }
+.pf-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pf-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.pf-sub.on { color: var(--accent); font-weight: 600; }
+.pf-actions { display: flex; gap: 6px; flex: none; }
+.pf-btn {
+  height: 32px; padding: 0 14px; border-radius: 16px; border: 1px solid var(--line); background: var(--card);
+  color: var(--text); font: inherit; font-size: 13px; cursor: var(--gb-hand, pointer);
+}
+.pf-btn:hover:not(:disabled) { background: var(--hover); border-color: var(--accent); }
+.pf-btn.main { background: var(--accent); border-color: var(--accent); color: var(--card); font-weight: 600; }
+.pf-btn.danger:hover { border-color: #d93025; color: #d93025; }
+.pf-btn:disabled { opacity: .5; cursor: default; }
+.pf-form { display: flex; flex-direction: column; gap: 12px; }
+.pf-item .pf-form { flex: 1; }
+.pf-form input {
+  height: 34px; border-radius: 10px; border: 1px solid var(--line); padding: 0 12px; max-width: 320px;
+  background: var(--card); color: var(--text); font: inherit; outline: none;
+}
+.pf-form input:focus { border-color: var(--accent); }
+.pf-colors { display: flex; gap: 8px; flex-wrap: wrap; }
+.pf-color {
+  width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--pf); background: var(--pf);
+  cursor: var(--gb-hand, pointer); padding: 0;
+}
+.pf-color[aria-checked="true"] { box-shadow: inset 0 0 0 3px var(--card); }
+.pf-buttons { display: flex; gap: 8px; }
+.pf-hint { margin: 12px 0 0; }

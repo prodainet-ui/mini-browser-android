@@ -47,17 +47,25 @@ jobs:
         run: |
           cp app/build/outputs/apk/release/app-release.apk Glassbrowser.apk
           echo "notes=$(git log -1 --format=%s)" >> "$GITHUB_OUTPUT"
+          # app/channel.txt = beta: тестовая сборка «в разработке» (метка Pre-release, телефоны её сами не предлагают)
+          if [ "$(tr -d '[:space:]' < app/channel.txt 2>/dev/null)" = "beta" ]; then
+            echo "beta=true" >> "$GITHUB_OUTPUT"; echo "label= (бета, в разработке)" >> "$GITHUB_OUTPUT"
+          else
+            echo "beta=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Публикация в Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: Glassbrowser 1.0.${{ github.run_number }}
+          name: Glassbrowser 1.0.${{ github.run_number }}${{ steps.prep.outputs.label }}
           body: |
+            ${{ steps.prep.outputs.beta == 'true' && 'Тестовая версия «в разработке»: в ней могут быть ошибки. Обычная версия потом придёт обновлением.' || '' }}
             Что нового: ${{ steps.prep.outputs.notes }}
 
             Скачайте **Glassbrowser.apk** на телефон и откройте файл, чтобы установить.
             Новая версия ставится поверх старой — вкладки и закладки сохранятся.
             Начиная с этой версии приложение подписано новым ключом: если стоит версия 1.0.6 или старше, удалите её один раз перед установкой.
           files: Glassbrowser.apk
-          make_latest: true
+          prerelease: ${{ steps.prep.outputs.beta == 'true' }}
+          make_latest: ${{ steps.prep.outputs.beta != 'true' }}

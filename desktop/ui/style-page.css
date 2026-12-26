@@ -154,3 +154,19 @@ h3 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 18px 0 10px
   border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; min-width: 200px;
 }
 .try input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+/* Панель инструментов */
+.tb-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.tb-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px 6px 12px; border-top: 1px solid var(--line); min-height: 40px; }
+.tb-row:first-child { border-top: 0; }
+.tb-row.tb-address { background: var(--accent-soft); }
+.tb-check { display: flex; align-items: center; gap: 10px; cursor: var(--gb-hand, pointer); }
+.tb-check input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+.tb-moves { display: flex; gap: 4px; }
+.tb-move, .tb-reset {
+  height: 28px; min-width: 28px; padding: 0 8px; border-radius: 14px; border: 1px solid var(--line);
+  background: var(--card); color: var(--text); font: inherit; cursor: var(--gb-hand, pointer);
+}
+.tb-move:hover:not(:disabled), .tb-reset:hover:not(:disabled) { background: var(--hover); border-color: var(--accent); }
+.tb-move:disabled, .tb-reset:disabled { opacity: .4; cursor: default; }
+.tb-reset { margin-top: 14px; height: 32px; padding: 0 14px; border-radius: 16px; }

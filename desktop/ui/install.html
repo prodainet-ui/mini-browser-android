@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src data:; style-src 'self'; script-src 'self'">
+  <title>Установить как приложение</title>
+  <link rel="stylesheet" href="install.css">
+</head>
+<body>
+  <main>
+    <h1>Установить как приложение</h1>
+    <div class="icon"><img id="icon" alt=""><span id="spinner" class="spinner" aria-label="Загружаем значок"></span></div>
+    <p id="host" class="host"></p>
+    <label class="field">
+      <span>Название</span>
+      <input id="name" type="text" maxlength="60" spellcheck="false" autocomplete="off">
+    </label>
+    <label id="desktop-row" class="check"><input id="desktop" type="checkbox" checked> Ярлык на рабочем столе</label>
+    <p id="hint" class="hint">Сайт откроется в своём окне без адресной строки и вкладок. Ярлык появится в меню «Пуск».</p>
+    <p id="error" class="error" aria-live="polite"></p>
+    <div class="row">
+      <button id="cancel">Отмена</button>
+      <button id="install" class="primary">Установить</button>
+    </div>
+  </main>
+  <script src="install.js"></script>
+</body>
+</html>

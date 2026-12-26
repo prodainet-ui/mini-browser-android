@@ -3,6 +3,8 @@ plugins {
 }
 
 def buildNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer
+// Канал выпуска: beta — тестовая сборка «в разработке» (версия 1.0.N-beta, в Releases с меткой Pre-release), stable — обычная
+def releaseChannel = file('channel.txt').exists() ? file('channel.txt').text.trim() : 'stable'
 
 android {
     namespace 'kz.marzhan.browser'
@@ -13,7 +15,7 @@ android {
         minSdk 29
         targetSdk 34
         versionCode buildNumber
-        versionName "1.0.${buildNumber}"
+        versionName "1.0.${buildNumber}" + (releaseChannel == 'beta' ? '-beta' : '')
     }
 
     // Ключ подписи лежит в репозитории зашифрованным. Пароль к нему — только в секрете

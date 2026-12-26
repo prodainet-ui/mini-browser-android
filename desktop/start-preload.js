@@ -1,6 +1,6 @@
 'use strict';
 // Загружается во всех вкладках, но открывает доступ к данным только страницам самого браузера:
-// начальной странице, вкладке «Стиль» и менеджеру загрузок.
+// начальной странице, вкладке «Стиль», менеджеру загрузок и странице профилей.
 const { contextBridge, ipcRenderer } = require('electron');
 
 if (location.protocol === 'file:' && /\/ui\/start\.html$/.test(location.pathname)) {
@@ -20,6 +20,7 @@ if (location.protocol === 'file:' && /\/ui\/style\.html$/.test(location.pathname
     get: () => ipcRenderer.invoke('style:get'),
     set: (key, value) => ipcRenderer.invoke('style:set', key, value),
     onChange: handler => ipcRenderer.on('style:changed', (_e, state) => handler(state)),
+    onScroll: handler => ipcRenderer.on('style:scroll', (_e, id) => handler(id)),
   });
 }
 
@@ -30,5 +31,17 @@ if (location.protocol === 'file:' && /\/ui\/downloads\.html$/.test(location.path
     clear: () => ipcRenderer.invoke('downloads:clear'),
     folder: () => ipcRenderer.invoke('downloads:folder'),
     onChange: handler => ipcRenderer.on('downloads:changed', (_e, list) => handler(list)),
+  });
+}
+
+if (location.protocol === 'file:' && /\/ui\/profiles\.html$/.test(location.pathname)) {
+  contextBridge.exposeInMainWorld('profilesPage', {
+    get: () => ipcRenderer.invoke('profiles:get'),
+    switchTo: id => ipcRenderer.invoke('profiles:switch', id),
+    add: (name, color, open) => ipcRenderer.invoke('profiles:add', name, color, open),
+    update: (id, name, color) => ipcRenderer.invoke('profiles:update', id, name, color),
+    remove: id => ipcRenderer.invoke('profiles:delete', id),
+    onChange: handler => ipcRenderer.on('profiles:changed', (_e, state) => handler(state)),
+    onNew: handler => ipcRenderer.on('profiles:new', () => handler()),
   });
 }

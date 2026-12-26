@@ -13,30 +13,34 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Закладки, история и открытые вкладки — хранятся в настройках приложения. */
+/** Закладки, история и открытые вкладки (свои у каждого профиля) и общие настройки приложения. */
 final class Store {
     private static final int MAX_HISTORY = 1000;
 
+    /** Общие настройки: тема, блокировка рекламы и т. д. */
     private final SharedPreferences prefs;
+    /** Данные открытого профиля: закладки, история, вкладки. У основного профиля это тот же файл «mb». */
+    private final SharedPreferences data;
     final JSONArray history;
     final JSONArray bookmarks;
 
     Store(Context context) {
         prefs = context.getSharedPreferences("mb", Context.MODE_PRIVATE);
+        data = context.getSharedPreferences(Profiles.prefsName(context, "mb"), Context.MODE_PRIVATE);
         history = load("history");
         bookmarks = load("bookmarks");
     }
 
     private JSONArray load(String key) {
         try {
-            return new JSONArray(prefs.getString(key, "[]"));
+            return new JSONArray(data.getString(key, "[]"));
         } catch (JSONException e) {
             return new JSONArray();
         }
     }
 
     void save() {
-        prefs.edit()
+        data.edit()
                 .putString("history", history.toString())
                 .putString("bookmarks", bookmarks.toString())
                 .apply();
@@ -163,7 +167,7 @@ final class Store {
     // ───── Вкладки и настройки ─────
 
     void saveSession(List<String> urls, int active) {
-        prefs.edit()
+        data.edit()
                 .putString("session", new JSONArray(urls).toString())
                 .putInt("sessionActive", active)
                 .apply();
@@ -180,7 +184,7 @@ final class Store {
     }
 
     int sessionActive() {
-        return prefs.getInt("sessionActive", 0);
+        return data.getInt("sessionActive", 0);
     }
 
     /** system | light | dark */
@@ -286,6 +290,16 @@ final class Store {
 
     void setSpeakRate(float rate) {
         prefs.edit().putFloat("speakRate", rate).apply();
+    }
+
+    // ───── Панель инструментов (своя у каждого профиля) ─────
+
+    String toolbar(Context context) {
+        return context.getSharedPreferences(Profiles.prefsName(context, "toolbar"), Context.MODE_PRIVATE).getString("layout", "");
+    }
+
+    void setToolbar(Context context, String layout) {
+        context.getSharedPreferences(Profiles.prefsName(context, "toolbar"), Context.MODE_PRIVATE).edit().putString("layout", layout).apply();
     }
 
     boolean desktopMode() {
