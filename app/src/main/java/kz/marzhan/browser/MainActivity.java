@@ -124,6 +124,7 @@ public class MainActivity extends Activity {
         String pageLang = "";         // язык страницы (атрибут lang) — для кнопки перевода
         boolean darkApplied;          // страница перекрашена в тёмную
         int groupId;                  // группа вкладок (0 — без группы)
+        boolean googleBlock;          // Google отказал во входе («этот браузер небезопасен») — показываем полосу
     }
 
     /** Группа вкладок: цветная подпись в списке вкладок, вкладки группы стоят подряд. */
@@ -163,6 +164,7 @@ public class MainActivity extends Activity {
     private TextView tabCount;
     private ImageButton backBtn, forwardBtn, reloadBtn, readerBtn, splitBtn, translateBtn;
     private View findBar;
+    private View googleBar;     // «Google не пускает в аккаунт» + «Открыть в другом браузере»
     private EditText findInput;
     private TextView findCount;
 
@@ -463,6 +465,13 @@ public class MainActivity extends Activity {
         findBar = findViewById(R.id.findBar);
         findInput = findViewById(R.id.findInput);
         findCount = findViewById(R.id.findCount);
+        googleBar = OtherBrowser.makeBar(this, themeColor(R.attr.gbBar), themeColor(R.attr.gbText), themeColor(R.attr.gbAccent),
+                () -> openElsewhere(current),
+                () -> { if (current != null) { current.googleBlock = false; updateGoogleBar(); } });
+        View webFrame = (View) webContainer.getParent();
+        ViewGroup webParent = (ViewGroup) webFrame.getParent();
+        webParent.addView(googleBar, webParent.indexOfChild(webFrame),
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         applyToolbar();
 
         address.setOnEditorActionListener((v, actionId, event) -> {
@@ -1344,6 +1353,7 @@ public class MainActivity extends Activity {
             tab.pageLang = "";
             tab.favicon = favicon;
             tab.progress = 0;
+            tab.googleBlock = false;
             if (tab == current) updateUi();
         }
 
@@ -1381,6 +1391,7 @@ public class MainActivity extends Activity {
             checkPageLanguage(tab);
             applyDarkPage(tab, true);
             if (url != null && url.startsWith("http")) view.evaluateJavascript(soundScript(tab.muted), null);
+            checkGoogleBlock(tab, url);
             if (tab == current) updateUi();
         }
 
@@ -1679,6 +1690,7 @@ public class MainActivity extends Activity {
         updateSplitButton();
         updateProgress();
         updateTabCount();
+        updateGoogleBar();
     }
 
     private void updateProgress() {
@@ -1700,6 +1712,7 @@ public class MainActivity extends Activity {
             M_PIN = 25, M_MUTE = 26, M_TRANSLATE = 27, M_QR = 28, M_DARK = 29, M_DARK_SITE = 30, M_PIP = 31,
             M_PROFILE = 32, M_TOOLBAR = 33;
     private static final int M_INSTALL_SITE = 60;
+    private static final int M_OTHER_BROWSER = 61;
 
     private void showMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
@@ -1738,6 +1751,7 @@ public class MainActivity extends Activity {
         m.add(0, M_MUTE, 6, "Выключить звук вкладки").setCheckable(true)
                 .setChecked(current != null && current.muted).setEnabled(current != null && current.pendingUrl == null);
         m.add(0, M_SHARE, 6, "Поделиться ссылкой").setEnabled(web);
+        m.add(0, M_OTHER_BROWSER, 6, "Открыть в другом браузере").setEnabled(web);
         m.add(0, M_DESKTOP, 7, "Версия для ПК").setCheckable(true).setChecked(store.desktopMode());
         m.add(0, M_PERF, 7, "Производительный режим").setCheckable(true).setChecked(store.performance());
         int blockedHere = current != null ? current.blocked : 0;
@@ -1774,6 +1788,7 @@ public class MainActivity extends Activity {
                 case M_PIN: if (current != null) setPinned(current, !current.pinned); break;
                 case M_MUTE: toggleMute(current); break;
                 case M_SHARE: share(url); break;
+                case M_OTHER_BROWSER: openElsewhere(current); break;
                 case M_DESKTOP: toggleDesktopMode(); break;
                 case M_PERF: togglePerformance(); break;
                 case M_INCOG: newIncognitoTab(); break;
@@ -2055,6 +2070,29 @@ public class MainActivity extends Activity {
         } catch (ActivityNotFoundException e) {
             toast("Откройте папку «Загрузки» в приложении «Файлы»");
         }
+    }
+
+    // ───── Открыть в другом браузере. Google не пускает в аккаунт из встроенных браузеров — ─────
+    // ───── на его странице отказа появляется полоса с кнопкой. Проверку Google мы не обходим. ─────
+
+    private void checkGoogleBlock(Tab tab, String url) {
+        OtherBrowser.detect(tab.view, url, blocked -> {
+            if (tab.closed || !java.util.Objects.equals(url, tab.view.getUrl())) return;
+            tab.googleBlock = blocked;
+            if (tab == current) updateGoogleBar();
+        });
+    }
+
+    private void updateGoogleBar() {
+        if (googleBar == null) return;
+        googleBar.setVisibility(current != null && current.googleBlock && current.pendingUrl == null ? View.VISIBLE : View.GONE);
+    }
+
+    /** Со страницы отказа Google — сайт, куда шли; иначе — открытая страница. */
+    private void openElsewhere(Tab t) {
+        if (t == null) return;
+        String url = t.googleBlock && t.pendingUrl == null ? OtherBrowser.blockTarget(t.view) : displayUrl(t);
+        OtherBrowser.open(this, url);
     }
 
     private void share(String url) {

@@ -1,0 +1,17 @@
+/* ─── Полоса «Google не пускает в аккаунт из этого браузера»: 40px ─── */
+#noticebar {
+  height: 40px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bar));
+  color: var(--text);
+}
+#noticebar[hidden] { display: none; }
+#noticebar .site { color: var(--accent); flex: none; }
+#notice-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#notice-text b { font-weight: 600; }
+body.glass #noticebar { background: color-mix(in srgb, var(--accent) 12%, var(--glass-bar)); border-bottom-color: var(--glass-line); }
