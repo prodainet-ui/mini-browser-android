@@ -2887,10 +2887,14 @@ async function ratesFromNationalBank() {
   return { source: `Нацбанк РК${date ? ', ' + String(date).trim().slice(0, 16) : ''}`, rates };
 }
 
+const FALLBACK_CURRENCIES = ['USD', 'EUR', 'RUB', 'CNY', 'KGS', 'UZS', 'TJS', 'TRY', 'GBP', 'AED', 'CHF', 'JPY', 'KRW',
+  'BYN', 'UAH', 'AZN', 'AMD', 'GEL', 'MDL', 'INR', 'CAD', 'AUD', 'HKD', 'SGD', 'THB', 'MYR', 'SAR', 'KWD', 'QAR', 'PLN',
+  'CZK', 'SEK', 'NOK', 'DKK', 'HUF', 'BRL', 'MXN', 'ZAR', 'IRR'];
 async function ratesFromOpenApi() {
   const json = JSON.parse(await fetchText('https://open.er-api.com/v6/latest/KZT'));
   const rates = {};
-  for (const code of ['USD', 'EUR', 'RUB', 'CNY']) {
+  // Те же валюты, что публикует Нацбанк, чтобы выбранные на начальной странице не пропадали
+  for (const code of FALLBACK_CURRENCIES) {
     if (json.rates?.[code]) rates[code] = { value: 1 / json.rates[code], change: null };
   }
   if (!rates.USD) throw new Error('no data');

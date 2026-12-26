@@ -1,0 +1,143 @@
+/* Виджеты начальной страницы: новые карточки и окно «Настроить виджеты» (общий файл для Windows и Android) */
+
+.icon-btn {
+  width: 28px; height: 28px; border-radius: 8px; flex: none;
+  display: inline-grid; place-items: center; color: var(--text);
+}
+.icon-btn:hover:not(:disabled) { background: rgba(255, 255, 255, .14); }
+.icon-btn:disabled { opacity: .28; cursor: default; }
+.icon-btn svg { width: 16px; height: 16px; stroke-width: 2.2; }
+.link-btn { font-size: 13px; color: #a8c7fa; font-weight: 500; border-radius: 6px; padding: 0 4px; }
+.link-btn:hover { background: rgba(255, 255, 255, .12); }
+
+/* Кнопка под виджетами */
+.widgets-edit {
+  display: inline-flex; align-items: center; gap: 7px;
+  margin-top: -10px; padding: 6px 14px; border-radius: 999px;
+  font-size: 13px; color: var(--muted);
+  background: rgba(255, 255, 255, calc(.02 + .16 * var(--k, .35)));
+  border: 1px solid rgba(255, 255, 255, .18);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+}
+.widgets-edit:hover { color: var(--text); background: rgba(255, 255, 255, calc(.1 + .16 * var(--k, .35))); }
+.widgets-edit svg { width: 16px; height: 16px; }
+
+.wcard { min-width: 0; }
+
+/* Часы в других городах */
+.wc-local { font-size: 34px; font-weight: 300; line-height: 1.1; font-variant-numeric: tabular-nums; margin-bottom: 8px; }
+.wc-row {
+  display: grid; grid-template-columns: 1fr auto auto; align-items: baseline; gap: 10px;
+  padding: 6px 0; border-top: 1px solid rgba(255, 255, 255, .1);
+}
+.wc-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wc-time { font-size: 17px; font-variant-numeric: tabular-nums; }
+.wc-empty { padding-top: 6px; }
+
+/* Календарь */
+.cal-head { display: flex; align-items: center; gap: 2px; margin-left: -6px; }
+.cal-title { min-width: 120px; text-align: center; }
+#w-calendar header { align-items: center; margin-bottom: 8px; }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; font-size: 13px; }
+.cal-dow { color: var(--muted); font-size: 11px; padding: 2px 0 4px; }
+.cal-dow.we, .cal-day.we { color: #ffcfa6; }
+.cal-day {
+  height: 28px; border-radius: 8px; font-variant-numeric: tabular-nums; position: relative;
+}
+.cal-day:hover { background: rgba(255, 255, 255, .12); }
+.cal-day.hol { color: #ffb4a9; font-weight: 600; }
+.cal-day.hol::after {
+  content: ""; position: absolute; left: 50%; bottom: 3px; width: 4px; height: 4px; margin-left: -2px;
+  border-radius: 50%; background: currentColor;
+}
+.cal-day.picked { box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, .7); }
+.cal-day.today { background: #8ab4f8; color: #202124; font-weight: 700; }
+.cal-note { margin-top: 8px; line-height: 1.4; }
+
+/* Заметки */
+#w-notes { display: flex; flex-direction: column; }
+#w-notes textarea {
+  flex: 1; width: 100%; min-height: 150px; resize: vertical;
+  padding: 10px 12px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, .16);
+  background: rgba(0, 0, 0, .18); color: var(--text); font: inherit; line-height: 1.45; outline: 0;
+}
+#w-notes textarea:focus { border-color: #8ab4f8; }
+#w-notes textarea::placeholder { color: var(--muted); }
+
+/* Список дел */
+.todo-form { display: flex; gap: 8px; margin-bottom: 6px; }
+.todo-form input, .wfield {
+  flex: 1; min-width: 0; padding: 7px 10px; border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, .2); background: rgba(0, 0, 0, .22);
+  color: var(--text); font: inherit; font-size: 14px; outline: 0;
+}
+.todo-form input:focus, .wfield:focus { border-color: #8ab4f8; }
+.todo-form input::placeholder, .wfield::placeholder { color: var(--muted); }
+.todo-add, .wbtn {
+  padding: 7px 12px; border-radius: 9px; font-size: 13px; font-weight: 600;
+  background: rgba(138, 180, 248, .9); color: #202124;
+}
+.todo-add:hover, .wbtn:hover:not(:disabled) { background: #a6c6fa; }
+.wbtn:disabled { opacity: .5; }
+.todo-list { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow-y: auto; }
+.todo-item { display: flex; align-items: center; gap: 4px; border-bottom: 1px solid rgba(255, 255, 255, .08); }
+.todo-item:last-child { border-bottom: 0; }
+.todo-label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 6px 0; cursor: var(--gb-hand, pointer); }
+.todo-label input { width: 17px; height: 17px; margin: 0; flex: none; accent-color: #8ab4f8; }
+.todo-text { overflow-wrap: anywhere; font-size: 14px; }
+.todo-item.done .todo-text { text-decoration: line-through; color: var(--muted); }
+.todo-item .icon-btn { opacity: .55; }
+.todo-item .icon-btn:hover { opacity: 1; }
+.todo-empty { padding: 4px 0; }
+.todo-clear { margin-top: 6px; }
+
+/* Окно «Настроить виджеты» */
+.wdlg {
+  position: fixed; inset: 0; z-index: 50;
+  background: rgba(0, 0, 0, .38);
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+}
+.wpanel {
+  width: 420px; max-width: 100%; max-height: calc(100vh - 32px); overflow-y: auto;
+  background: rgba(28, 32, 42, .94) !important;
+}
+.wpanel-top { display: flex; align-items: center; justify-content: space-between; }
+.wpanel-top .panel-title { margin: 0; }
+.wsec {
+  margin: 16px 0 4px; font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--muted);
+}
+.wrow {
+  display: flex; align-items: center; gap: 8px; min-height: 38px;
+  border-bottom: 1px solid rgba(255, 255, 255, .08); font-size: 14px;
+}
+.wrow .grow { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
+.wrow label.grow { cursor: var(--gb-hand, pointer); }
+.wcode { width: 40px; font-weight: 600; flex: none; }
+.wname { color: var(--muted); }
+.wadd { display: flex; gap: 8px; margin-top: 10px; }
+select.wfield { padding-right: 6px; }
+select.wfield option { background: #1d2433; color: #fff; }
+.wswitch {
+  appearance: none; -webkit-appearance: none; margin: 0; flex: none;
+  width: 38px; height: 22px; border-radius: 11px; position: relative; cursor: var(--gb-hand, pointer);
+  background: rgba(255, 255, 255, .22); transition: background .18s;
+}
+.wswitch::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .35); transition: transform .18s;
+}
+.wswitch:checked { background: #8ab4f8; }
+.wswitch:checked::after { transform: translateX(16px); }
+.wswitch:focus-visible { outline: 2px solid #8ab4f8; outline-offset: 2px; }
+.wpanel .actions { margin-top: 18px; }
+
+.perf .widgets-edit { background: rgba(22, 28, 40, .82) !important; }
+.perf .wdlg { background: rgba(0, 0, 0, .55); }
+
+@media (max-width: 600px) {
+  .wc-local { font-size: 28px; }
+  .cal-day { height: 34px; }
+  .wrow { min-height: 44px; }
+  .icon-btn { width: 34px; height: 34px; }
+}

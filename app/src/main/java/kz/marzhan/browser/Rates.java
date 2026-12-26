@@ -22,6 +22,10 @@ final class Rates {
 
     private static final ExecutorService EXEC = Executors.newSingleThreadExecutor();
     private static final long TTL = 60 * 60 * 1000L;
+    /** Валюты Нацбанка: на начальной странице можно выбрать любые из них, запасной источник отдаёт те же. */
+    private static final String[] FALLBACK_CURRENCIES = {"USD", "EUR", "RUB", "CNY", "KGS", "UZS", "TJS", "TRY", "GBP",
+            "AED", "CHF", "JPY", "KRW", "BYN", "UAH", "AZN", "AMD", "GEL", "MDL", "INR", "CAD", "AUD", "HKD", "SGD", "THB",
+            "MYR", "SAR", "KWD", "QAR", "PLN", "CZK", "SEK", "NOK", "DKK", "HUF", "BRL", "MXN", "ZAR", "IRR"};
     private static String cache;
     private static long cacheTime;
 
@@ -118,7 +122,7 @@ final class Rates {
         JSONObject src = json.optJSONObject("rates");
         if (src == null) return null;
         JSONObject rates = new JSONObject();
-        for (String code : new String[]{"USD", "EUR", "RUB", "CNY"}) {
+        for (String code : FALLBACK_CURRENCIES) {
             double v = src.optDouble(code, Double.NaN);
             if (Double.isNaN(v) || v == 0) continue;
             JSONObject r = new JSONObject();
