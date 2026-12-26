@@ -34,6 +34,17 @@ const isDownloadsUrl = u => typeof u === 'string' && u.split(/[?#]/)[0] === DOWN
 const PROFILES_URL = pathToFileURL(path.join(__dirname, 'ui', 'profiles.html')).href;
 const PROFILES_ADDRESS = 'glass://profiles';
 const isProfilesUrl = u => typeof u === 'string' && u.split(/[?#]/)[0] === PROFILES_URL;
+// Короткие адреса glass:// понимает только сам браузер. Перед загрузкой их всегда меняем на настоящий
+// адрес страницы: иначе Chromium отдаёт glass:// в Windows, и та показывает «Получите приложение».
+const INTERNAL_PAGES = { style: STYLE_URL, downloads: DOWNLOADS_URL, profiles: PROFILES_URL, start: START_URL, newtab: START_URL };
+const isGlassAddress = u => typeof u === 'string' && /^\s*glass:/i.test(u);
+/** glass://style#cursor → file:///…/style.html#cursor. Незнакомый glass:// — стартовая страница. */
+function resolveInternal(u) {
+  if (!isGlassAddress(u)) return u;
+  const m = /^\s*glass:(?:\/\/)?([a-z-]*)\/?(#.*)?$/i.exec(u);
+  const page = m && INTERNAL_PAGES[m[1].toLowerCase()];
+  return page ? page + (m[2] || '') : START_URL;
+}
 const SEARCH = 'https://www.google.com/search?q=';
 const CHROME_HEIGHT = 112;   // полоса вкладок 38 + адресная строка 44 + закладки 30
 const BOOKMARKS_HEIGHT = 30;
@@ -401,6 +412,10 @@ function setupSession() {
 
 function setupOneSession(ses) {
   try { ses.setSpellCheckerLanguages(['ru', 'en-US']); } catch { /* словари недоступны */ }
+  // Последняя защита: адрес glass:// никогда не уходит в Windows. Остальные разрешения — как раньше (все разрешены).
+  ses.setPermissionRequestHandler((_wc, permission, callback, details) => {
+    callback(!(permission === 'openExternal' && isGlassAddress(details && details.externalURL)));
+  });
 
   ses.on('will-download', (_e, item) => {
     const file = uniquePath(app.getPath('downloads'), item.getFilename() || 'download');
@@ -534,6 +549,7 @@ function createTab(url, opts = {}) {
   if (groupId) normalizeOrder();
   wireTab(tab);
 
+  url = resolveInternal(url);
   if (url) {
     if (lazy) tab.pendingUrl = url;
     else loadInTab(tab, url);
@@ -544,6 +560,7 @@ function createTab(url, opts = {}) {
 }
 
 function loadInTab(tab, url) {
+  url = resolveInternal(url);
   tab.pendingUrl = null;
   tab.errorUrl = null;
   tab.wc.loadURL(url).catch(() => { /* ошибки показывает did-fail-load */ });
@@ -862,8 +879,13 @@ function wireTab(tab) {
     wc.loadURL(errorPage(url, code, desc)).catch(() => {});
   });
 
+  // Сайт не может открыть внутреннюю страницу ссылкой glass://: такой переход просто отменяем,
+  // чтобы адрес не ушёл в Windows (окно «Получите приложение, чтобы открыть эту ссылку»).
+  wc.on('will-frame-navigate', e => { if (isGlassAddress(e.url)) e.preventDefault(); });
+
   // Ссылки «в новой вкладке» открываем вкладкой; всплывающие окна входа (OAuth) — отдельным окном.
   wc.setWindowOpenHandler(({ url, disposition }) => {
+    if (isGlassAddress(url)) return { action: 'deny' };
     if (disposition === 'new-window') {
       return {
         action: 'allow',
@@ -1451,9 +1473,7 @@ function focusAddress() {
 function toUrl(input) {
   const text = String(input || '').trim();
   if (!text) return null;
-  if (/^glass:\/\/style\/?$/i.test(text)) return STYLE_URL;
-  if (/^glass:\/\/downloads\/?$/i.test(text)) return DOWNLOADS_URL;
-  if (/^glass:\/\/profiles\/?$/i.test(text)) return PROFILES_URL;
+  if (isGlassAddress(text)) return resolveInternal(text);
   if (/^(https?|file|about|data):/i.test(text)) return text;
   if (/^[a-z]:[\\/]/i.test(text)) return 'file:///' + text.replace(/\\/g, '/');
 
