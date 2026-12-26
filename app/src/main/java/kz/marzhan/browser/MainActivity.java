@@ -1637,6 +1637,7 @@ public class MainActivity extends Activity {
             M_INCOG = 15, M_ADBLOCK = 16, M_AD_SITE = 17, M_COOKIE = 18, M_STYLE = 19, M_READER = 20,
             M_SPLIT = 21, M_SPLIT_SWAP = 22, M_SHOT = 23, M_SPEAK = 24,
             M_PIN = 25, M_MUTE = 26, M_TRANSLATE = 27, M_QR = 28, M_DARK = 29, M_DARK_SITE = 30;
+    private static final int M_INSTALL_SITE = 60;
 
     private void showMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
@@ -1662,6 +1663,8 @@ public class MainActivity extends Activity {
                 .setChecked(current != null && current.pendingUrl == null && isTranslated(current.view.getUrl()))
                 .setEnabled(canTranslate(current));
         m.add(0, M_QR, 6, "QR-код страницы").setEnabled(web);
+        m.add(0, M_INSTALL_SITE, 6, "Установить как приложение")
+                .setEnabled(web && current.pendingUrl == null && !current.incognito);
         m.add(0, M_DARK, 6, "Тёмные сайты").setCheckable(true).setChecked(store.darkPages());
         if (store.darkPages() && web && current.pageHost != null)
             m.add(0, M_DARK_SITE, 6, "Затемнять " + current.pageHost).setCheckable(true)
@@ -1699,6 +1702,7 @@ public class MainActivity extends Activity {
                 case M_SHOT: takeScreenshot(); break;
                 case M_TRANSLATE: toggleTranslate(); break;
                 case M_QR: showQr(); break;
+                case M_INSTALL_SITE: SiteApps.install(this, current.view, current.title, current.favicon); break;
                 case M_DARK: toggleDarkPages(); break;
                 case M_DARK_SITE: toggleDarkForSite(); break;
                 case M_PIN: if (current != null) setPinned(current, !current.pinned); break;

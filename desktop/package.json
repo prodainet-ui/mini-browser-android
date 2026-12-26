@@ -1,7 +1,7 @@
 {
   "name": "minibrowser",
   "productName": "MiniBrowser",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Glassbrowser",
   "main": "main.js",
   "author": "Marzhan",
@@ -29,6 +29,8 @@
       "cursors.js",
       "qr.js",
       "qr-preload.js",
+      "webapps.js",
+      "install-preload.js",
       "reader/**",
       "ui/**",
       "package.json"

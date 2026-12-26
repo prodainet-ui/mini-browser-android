@@ -10,6 +10,7 @@ const os = require('os');
 const { pathToFileURL } = require('url');
 const cursors = require('./cursors');
 const qr = require('./qr');
+const webapps = require('./webapps');
 
 const APP_NAME = 'Glassbrowser';
 // Системное размытие Acrylic есть только в Windows 11 22H2 (сборка 22621) и новее.
@@ -95,10 +96,13 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', (_e, argv) => {
-    if (!win) return;
+    // Ярлык сайта, установленного как приложение, — открываем его окно
+    const siteId = webapps.idFromArgv(argv);
+    if (siteId && webapps.open(siteId)) return;
+    const url = argv.find(a => /^https?:\/\//i.test(a));
+    if (!win) { createMainWindow(); if (url) createTab(url); return; }
     if (win.isMinimized()) win.restore();
     win.focus();
-    const url = argv.find(a => /^https?:\/\//i.test(a));
     if (url) createTab(url);
   });
   app.whenReady().then(start);
@@ -116,10 +120,24 @@ function start() {
   bookmarks = readJson('bookmarks.json', []);
   settings = { theme: 'system', palette: 'default', glass: true, material: 'acrylic', glassAlpha: 0.58, performance: false, adblock: true, adblockAllow: [], cookieReject: true, cursor: 'system', ...readJson('settings.json', {}) };
   nativeTheme.themeSource = ['light', 'dark'].includes(settings.theme) ? settings.theme : 'system';
-  nativeTheme.on('updated', () => { applyThemeColors(); refreshReaders(); if (split) layout(); });
+  nativeTheme.on('updated', () => { if (!win) return; applyThemeColors(); refreshReaders(); if (split) layout(); });
   history = readJson('history.json', []);
   loadDownloads();
+  webapps.init({
+    readJson, writeJson, appName: APP_NAME, iconPng: path.join(__dirname, 'ui', 'icon.png'),
+    cookieScript: COOKIE_SCRIPT, cookieRejectOn: () => settings.cookieReject !== false, errorPage,
+    openInBrowser, accent: () => (READER_ACCENTS[palette()] || READER_ACCENTS.default)[nativeTheme.shouldUseDarkColors ? 1 : 0],
+  });
+  setupSession();
+  setupUpdater();
 
+  // Запуск с ярлыка сайта-приложения: только его окно, без окна браузера
+  const siteId = webapps.idFromArgv(process.argv);
+  if (siteId && webapps.open(siteId)) return;
+  createMainWindow();
+}
+
+function createMainWindow() {
   const ws = readJson('window.json', {});
   const bounds = { width: ws.width || 1280, height: ws.height || 820 };
   if (savedBoundsAreVisible(ws)) Object.assign(bounds, { x: ws.x, y: ws.y });
@@ -151,12 +169,37 @@ function start() {
     win.on(ev, layout);
   win.on('leave-full-screen', () => { fullscreen = false; layout(); });
   win.on('close', saveAll);
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => { win = null; if (webapps.openCount()) resetMainWindowState(); });
 
-  setupSession();
-  setupUpdater();
   restoreSession();
   layout();
+}
+
+// Окно браузера закрыто, а сайты-приложения ещё открыты: закрываем страницы вкладок,
+// чтобы они не играли звук в фоне. Следующее окно браузера восстановит вкладки из session.json.
+function resetMainWindowState() {
+  for (const t of tabs.splice(0)) { try { if (!t.wc.isDestroyed()) t.wc.close(); } catch { /* уже закрыта */ } }
+  for (const v of [chrome, divider]) { try { if (v && !v.webContents.isDestroyed()) v.webContents.close(); } catch { /* */ } }
+  chrome = null;
+  divider = null;
+  activeId = null;
+  split = null;
+  findOpen = false;
+  fullscreen = false;
+  groups.clear();
+}
+
+/** Открыть адрес во вкладке Glassbrowser (из окна сайта-приложения). */
+function openInBrowser(url) {
+  if (!win) createMainWindow();
+  else if (win.isMinimized()) win.restore();
+  createTab(url);
+  win.focus();
+}
+
+function installActivePage(tab = activeTab()) {
+  if (!tab || tab.pendingUrl || tab.incognito || !isWebPage(tab.wc.getURL())) return;
+  webapps.beginInstall(tab.wc, win, { title: tab.title, favicon: tab.favicon });
 }
 
 const INCOGNITO_PARTITION = 'incognito';   // без префикса persist: — хранится только в памяти
@@ -1468,6 +1511,8 @@ function mainMenuTemplate() {
       checked: !!activeTab() && isTranslatedUrl(activeTab().wc.getURL()), enabled: canTranslate(activeTab()), click: () => toggleTranslate(),
     },
     { label: 'QR-код страницы', enabled: !!activeTab() && isWebPage(displayUrl(activeTab())), click: () => showQr(activeTab()) },
+    { label: 'Установить как приложение…', enabled: !!t && !t.pendingUrl && !t.incognito && isWebPage(t.wc.getURL()), click: () => installActivePage() },
+    { label: 'Приложения сайтов', submenu: webapps.menuItems(win) },
     { label: 'Тёмные сайты', type: 'checkbox', accelerator: 'Ctrl+Shift+D', checked: darkSitesOn(), click: toggleDarkSites },
     ...(darkSitesOn() && activeTab() && isWebPage(activeTab().wc.getURL()) ? [{
       label: `Затемнять ${hostOf(activeTab().wc.getURL())}`, type: 'checkbox',
@@ -2150,6 +2195,7 @@ function showContextMenu(tab, p) {
       { label: isTranslatedUrl(wc.getURL()) ? 'Показать оригинал' : 'Перевести на русский', enabled: canTranslate(tab), click: () => toggleTranslate(tab) },
       { label: 'QR-код страницы', enabled: isWebPage(displayUrl(tab)), click: () => showQr(tab) },
       { label: tab.speaking ? 'Остановить чтение вслух' : 'Читать вслух', enabled: isWebPage(wc.getURL()), click: () => toggleSpeak(tab) },
+      { label: 'Установить как приложение…', enabled: !tab.incognito && isWebPage(wc.getURL()), click: () => installActivePage(tab) },
     );
     sep();
   }
