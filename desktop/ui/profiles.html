@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <title>Профили</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="style-page.css">
+  <link rel="stylesheet" href="profiles.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Профили</h1>
+      <p class="lead">У каждого профиля свои входы на сайты, закладки, история, вкладки и панель инструментов.
+        Тема и стиль общие. При переключении браузер перезапускается и открывает вкладки выбранного профиля.</p>
+    </header>
+
+    <section>
+      <h2>Профили на этом компьютере</h2>
+      <div id="list" class="pf-list"></div>
+      <p class="note pf-hint">Открытый профиль удалить нельзя: сначала переключитесь на другой. Основной профиль хранит прежние данные браузера, его можно только переименовать.</p>
+    </section>
+
+    <section id="new-section">
+      <h2>Новый профиль</h2>
+      <form id="new-form" class="pf-form" autocomplete="off">
+        <input id="new-name" type="text" maxlength="30" placeholder="Имя, например: Арлан" aria-label="Имя профиля">
+        <div class="pf-colors" id="new-colors" role="radiogroup" aria-label="Цвет профиля"></div>
+        <div class="pf-buttons">
+          <button type="submit" class="pf-btn main" id="new-open">Создать и открыть</button>
+          <button type="button" class="pf-btn" id="new-only">Только создать</button>
+        </div>
+      </form>
+      <p class="note" id="new-limit" hidden>Больше профилей добавить нельзя.</p>
+    </section>
+  </main>
+  <script src="profiles-page.js"></script>
+</body>
+</html>

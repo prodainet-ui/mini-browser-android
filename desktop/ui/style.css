@@ -1051,3 +1051,13 @@ html[data-palette="space"] {
   /* Мягкое свечение названия активной вкладки, как у звезды */
   html[data-palette="space"] .tab.active .title { text-shadow: 0 0 8px rgba(164, 147, 255, .5); }
 }
+
+/* ─── Настройка панели инструментов и значок профиля ─── */
+.user-hidden { display: none !important; }
+.profile-btn {
+  width: 26px; height: 26px; margin: 0 3px; border-radius: 50%; flex: none; border: 0; padding: 0;
+  background: var(--pf, #1a73e8); color: #fff; font: 600 13px "Segoe UI", system-ui, sans-serif;
+  display: inline-flex; align-items: center; justify-content: center;
+  box-shadow: 0 0 0 2px transparent; transition: box-shadow .15s;
+}
+.profile-btn:hover { box-shadow: 0 0 0 3px var(--hover); }
