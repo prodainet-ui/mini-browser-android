@@ -102,7 +102,8 @@ function loadProfiles() {
   if (!list.some(p => p.id === DEFAULT_PROFILE)) list.unshift({ id: DEFAULT_PROFILE, name: 'Основной', color: 'blue' });
   const current = list.some(p => p.id === raw.current) ? raw.current : DEFAULT_PROFILE;
   const trash = (Array.isArray(raw.trash) ? raw.trash : []).filter(id => typeof id === 'string' && /^[a-z0-9]{1,24}$/.test(id) && id !== DEFAULT_PROFILE);
-  return { current, list, trash };
+  // picker — показывать окно выбора профиля при запуске; skipPickerUntil — браузер сам себя перезапускает, выбор не нужен
+  return { current, list, trash, picker: raw.picker !== false, skipPickerUntil: Number(raw.skipPickerUntil) || 0 };
 }
 
 function saveProfiles() {
@@ -119,12 +120,18 @@ const argProfile = argv => (argv.find(a => typeof a === 'string' && a.startsWith
 const startProfile = argProfile(process.argv);
 if (profiles.list.some(p => p.id === startProfile)) profiles.current = startProfile;
 const ACTIVE_PROFILE = profiles.current;
+// Окно выбора профиля пропускаем, если профиль уже назван (меню значка, сайт-приложение)
+// или браузер только что перезапустил сам себя (смена профиля, установка обновления).
+const PROFILE_NAMED = profiles.list.some(p => p.id === startProfile);
+const SELF_RELAUNCH = profiles.skipPickerUntil > Date.now() && profiles.skipPickerUntil - Date.now() < 5 * 60000;
+profiles.skipPickerUntil = 0;
 // Cookie, хранилище сайтов и кэш профиля — в его собственной папке (до запуска приложения, иначе не сработает)
 if (ACTIVE_PROFILE !== DEFAULT_PROFILE) app.setPath('sessionData', profileDir(ACTIVE_PROFILE));
 
 // ───────────────────────────── Состояние ─────────────────────────────
 
 let win = null;
+let pickerWin = null;       // окно выбора профиля при запуске
 let chrome = null;          // панель браузера (вкладки, адресная строка, закладки)
 const tabs = [];
 let activeId = null;
@@ -160,6 +167,14 @@ if (!app.requestSingleInstanceLock()) {
     const siteId = webapps.idFromArgv(argv);
     if (siteId && openSiteApp(siteId)) return;
     const asked = argProfile(argv);
+    if (pickerWin) {   // ещё выбирают профиль: названный профиль открываем, иначе показываем окно выбора
+      if (profiles.list.some(p => p.id === asked)) { pickProfile(asked); return; }
+      const u = argv.find(a => /^https?:\/\//i.test(a));
+      if (u && !pickerUrls.includes(u)) pickerUrls.push(u);
+      if (pickerWin.isMinimized()) pickerWin.restore();
+      pickerWin.focus();
+      return;
+    }
     if (asked && asked !== ACTIVE_PROFILE && profiles.list.some(p => p.id === asked)) { switchProfile(asked); return; }
     const url = argv.find(a => /^https?:\/\//i.test(a));
     if (!win) { createMainWindow(); if (url) createTab(url); return; }
@@ -204,7 +219,89 @@ function start() {
   // Запуск с ярлыка сайта-приложения: только его окно, без окна браузера
   const siteId = webapps.idFromArgv(process.argv);
   if (siteId && openSiteApp(siteId)) return;
+  if (shouldShowPicker()) openPicker();
+  else createMainWindow();
+}
+
+// ───── Выбор профиля при запуске: карточки профилей, как в Chrome ─────
+
+const pickerUrls = [];      // ссылки, открытые, пока окно выбора на экране
+
+function shouldShowPicker() {
+  return profiles.list.length > 1 && profiles.picker && !PROFILE_NAMED && !SELF_RELAUNCH && !webapps.idFromArgv(process.argv);
+}
+
+function openPicker() {
+  const dark = nativeTheme.shouldUseDarkColors;
+  pickerWin = new BrowserWindow({
+    width: 780, height: 560, minWidth: 520, minHeight: 440, center: true, show: false,
+    title: `${APP_NAME} — выбор профиля`,
+    icon: path.join(__dirname, 'ui', 'icon.png'),
+    backgroundColor: dark ? '#202124' : '#f6f7f9',
+    autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'picker-preload.js'), contextIsolation: true, sandbox: true },
+  });
+  const wc = pickerWin.webContents;
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('will-navigate', e => e.preventDefault());
+  wc.on('dom-ready', () => applyCursor(wc));
+  pickerWin.once('ready-to-show', () => pickerWin?.show());
+  pickerWin.on('closed', () => { pickerWin = null; });   // закрыли без выбора — браузер не открываем
+  pickerWin.loadFile(path.join(__dirname, 'ui', 'picker.html'));
+}
+
+function pickerState() {
+  return {
+    palette: palette(),
+    show: profiles.picker,
+    last: ACTIVE_PROFILE,
+    canAdd: profiles.list.length < MAX_PROFILES,
+    list: profiles.list.map(p => ({ id: p.id, ...profileBadge(p), isDefault: p.id === DEFAULT_PROFILE })),
+  };
+}
+
+/** Открыть браузер в выбранном профиле. Последний профиль открывается сразу, другой — перезапуском. */
+function pickProfile(id, then) {
+  if (!pickerWin || !profiles.list.some(p => p.id === id)) return false;
+  if (id !== ACTIVE_PROFILE) {
+    profiles.current = id;
+    saveProfiles();
+    const keep = process.argv.slice(1).filter(a => !/^https?:\/\//i.test(a) && !a.startsWith(PROFILE_ARG));
+    app.relaunch({ args: [...keep, `${PROFILE_ARG}${id}`] });
+    app.quit();
+    return true;
+  }
+  const urls = pickerUrls.splice(0);
   createMainWindow();
+  for (const u of urls) createTab(u);
+  if (then) then();
+  const old = pickerWin;
+  pickerWin = null;
+  old.destroy();
+  win.focus();
+  return true;
+}
+
+function setPickerShown(on) {
+  profiles.picker = !!on;
+  saveProfiles();
+  const st = profilesState();
+  tabs.filter(t => !t.pendingUrl && !t.wc.isDestroyed() && isProfilesUrl(t.wc.getURL()))
+    .forEach(t => t.wc.send('profiles:changed', st));
+  return profiles.picker;
+}
+
+const fromPicker = e => !!pickerWin && e.sender === pickerWin.webContents;
+ipcMain.handle('picker:get', e => (fromPicker(e) ? pickerState() : null));
+ipcMain.handle('picker:pick', (e, id) => (fromPicker(e) ? pickProfile(String(id)) : false));
+ipcMain.handle('picker:show', (e, on) => (fromPicker(e) ? setPickerShown(on) : null));
+ipcMain.handle('picker:add', e => (fromPicker(e) && profiles.list.length < MAX_PROFILES
+  ? pickProfile(ACTIVE_PROFILE, () => openProfilesPage('#new')) : false));
+
+/** Браузер перезапускает сам себя — следующий запуск без окна выбора профиля. */
+function markSelfRelaunch() {
+  profiles.skipPickerUntil = Date.now() + 2 * 60000;
+  saveProfiles();
 }
 
 function createMainWindow() {
@@ -989,7 +1086,7 @@ function applyCursor(wc) {
   cursorKeys.delete(wc);
   if (old) wc.removeInsertedCSS(old).catch(() => {});
   // Панель браузера и его собственные страницы получают упрощённые правила (см. cursors.js)
-  const own = wc === chrome?.webContents || isStartUrl(wc.getURL()) || isStyleUrl(wc.getURL()) || isDownloadsUrl(wc.getURL()) || isProfilesUrl(wc.getURL());
+  const own = wc === chrome?.webContents || wc === pickerWin?.webContents || isStartUrl(wc.getURL()) || isStyleUrl(wc.getURL()) || isDownloadsUrl(wc.getURL()) || isProfilesUrl(wc.getURL());
   const css = cursors.css(cursorChoice(), { ui: own });
   if (!css) return;
   wc.insertCSS(css, { cssOrigin: 'user' })
@@ -1588,6 +1685,7 @@ function profilesState() {
   return {
     palette: palette(),
     max: MAX_PROFILES,
+    picker: profiles.picker,
     colors: PROFILE_COLORS.map(([id, name, hex]) => ({ id, name, hex })),
     list: profiles.list.map(p => ({
       id: p.id, name: p.name, color: p.color, ...profileBadge(p),
@@ -1631,7 +1729,7 @@ async function switchProfile(id) {
   if (tabs.some(t => t.incognito)
     && !(await confirm('Закрыть вкладки инкогнито?', 'Браузер перезапустится в другом профиле, и вкладки инкогнито закроются.'))) return false;
   profiles.current = id;
-  saveProfiles();
+  markSelfRelaunch();
   saveAll();
   if (updater && updateState.state === 'ready') {   // обновление уже скачано: ставим его и открываемся в новом профиле
     setImmediate(() => updater.quitAndInstall(false, true));
@@ -1781,6 +1879,7 @@ ipcMain.handle('profiles:add', (e, name, color, open) => {
 });
 ipcMain.handle('profiles:update', (e, id, name, color) => (fromProfilesPage(e) ? updateProfile(String(id), name, String(color)) : false));
 ipcMain.handle('profiles:delete', (e, id) => (fromProfilesPage(e) ? deleteProfile(String(id)) : false));
+ipcMain.handle('profiles:set-picker', (e, on) => (fromProfilesPage(e) ? setPickerShown(on) : null));
 
 // ───────────────────────────── Меню ─────────────────────────────
 
@@ -2550,6 +2649,7 @@ function checkForUpdates(manual) {
 function installUpdate() {
   if (!updater || updateState.state !== 'ready') return;
   saveAll();
+  markSelfRelaunch();
   setImmediate(() => updater.quitAndInstall(false, true));   // установить и сразу запустить новую версию
 }
 
