@@ -6,6 +6,7 @@
         content="default-src 'self'; img-src * data: blob:; style-src 'self'; script-src 'self'">
   <title>Glassbrowser</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="notice.css">
 </head>
 <body>
   <div id="tabstrip">
@@ -56,6 +57,13 @@
     <button id="find-prev" class="icon small" data-icon="up" title="Предыдущее (Shift+Enter)"></button>
     <button id="find-next" class="icon small" data-icon="down" title="Следующее (Enter)"></button>
     <button id="find-close" class="icon small" data-icon="close" title="Закрыть (Esc)"></button>
+  </div>
+
+  <div id="noticebar" hidden>
+    <span class="site" data-icon="info"></span>
+    <span id="notice-text"><b>Google не пускает в аккаунт из Glassbrowser.</b> Вход в Google работает только в обычных браузерах вроде Chrome, Edge или Firefox.</span>
+    <button id="notice-open" class="pill accent" title="Открыть сайт в браузере, который выбран в Windows по умолчанию">Открыть в другом браузере</button>
+    <button id="notice-close" class="icon small" data-icon="close" title="Скрыть"></button>
   </div>
 
   <div id="split-mark" hidden></div>

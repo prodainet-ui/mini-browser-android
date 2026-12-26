@@ -124,6 +124,7 @@ public class MainActivity extends Activity {
         String pageLang = "";         // язык страницы (атрибут lang) — для кнопки перевода
         boolean darkApplied;          // страница перекрашена в тёмную
         int groupId;                  // группа вкладок (0 — без группы)
+        boolean googleBlock;          // Google отказал во входе («этот браузер небезопасен») — показываем полосу
     }
 
     /** Группа вкладок: цветная подпись в списке вкладок, вкладки группы стоят подряд. */
@@ -150,6 +151,7 @@ public class MainActivity extends Activity {
     private Store store;
     private Updater updater;
     private boolean switchingProfile;   // окно пересоздаётся в другом профиле: вкладки уже сохранены
+    private boolean picking;            // при запуске показано окно выбора профиля, вкладки ещё не созданы
     private String webProfile;          // профиль WebView открытого профиля браузера (null — основной)
     private final java.util.Set<String> toolbarHidden = new java.util.HashSet<>();
 
@@ -162,6 +164,7 @@ public class MainActivity extends Activity {
     private TextView tabCount;
     private ImageButton backBtn, forwardBtn, reloadBtn, readerBtn, splitBtn, translateBtn;
     private View findBar;
+    private View googleBar;     // «Google не пускает в аккаунт» + «Открыть в другом браузере»
     private EditText findInput;
     private TextView findCount;
 
@@ -198,6 +201,7 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        if (picking) { showStartPicker(); return; }   // повернули экран: карточки перестраиваются
         if (splitShown() && pipTab == null) showPages();   // повернули экран: страницы встают рядом или одна над другой
         if (!"system".equals(Store.theme(this))) return;
         boolean dark = (newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
@@ -210,6 +214,8 @@ public class MainActivity extends Activity {
             "newyear", "miami", "summer", "autumn", "spring", "space"};
     static final String[] PALETTE_NAMES = {"Стандартная", "Изумруд", "Океан", "Закат", "Роза", "Графит", "Frutiger Aero",
             "Новогодний", "Miami city", "Летний", "Осенний", "Весенний", "Космос"};
+    /** Сколько первых палитр — «обычные» (Стандартная … Графит); остальные во вкладке «Стиль» идут под «Особые». */
+    static final int REGULAR_PALETTES = 6;
     static final int[] PALETTE_STYLES = {0, R.style.Palette_Emerald, R.style.Palette_Ocean,
             R.style.Palette_Sunset, R.style.Palette_Rose, R.style.Palette_Graphite, R.style.Palette_Aero,
             R.style.Palette_Newyear, R.style.Palette_Miami, R.style.Palette_Summer,
@@ -286,9 +292,9 @@ public class MainActivity extends Activity {
     static final String[] THEME_IDS = {"system", "light", "dark"};
     static final String[] THEME_NAMES = {"Как в системе", "Светлая", "Тёмная"};
     /** Цвет акцента каждой палитры — для кружков в списке тем (светлый и тёмный вариант). */
-    static final int[] PALETTE_ACCENT_LIGHT = {0xFF1A73E8, 0xFF188038, 0xFF00838F, 0xFFC5511A, 0xFFC2185B, 0xFF3C4043, 0xFF1A8FD8,
+    static final int[] PALETTE_ACCENT_LIGHT = {0xFF1A73E8, 0xFF0B8043, 0xFF00788A, 0xFFC4480A, 0xFFC8105A, 0xFF2A3038, 0xFF1A8FD8,
             0xFFC62828, 0xFFD81B78, 0xFFE8650A, 0xFFC4501A, 0xFFD1477A, 0xFF5B4CDB};
-    static final int[] PALETTE_ACCENT_DARK = {0xFF8AB4F8, 0xFF81C995, 0xFF78D9EC, 0xFFFCAD70, 0xFFF48FB1, 0xFFC4C7C5, 0xFF5CCBFF,
+    static final int[] PALETTE_ACCENT_DARK = {0xFF8AB4F8, 0xFF5EE08C, 0xFF4FDCF2, 0xFFFF9D57, 0xFFFF7FAE, 0xFFD6DCE4, 0xFF5CCBFF,
             0xFFFF7A7A, 0xFFFF4FA3, 0xFFFFB74D, 0xFFFFB26B, 0xFFFF8FB8, 0xFFA493FF};
 
     private void showStyle() {
@@ -314,6 +320,9 @@ public class MainActivity extends Activity {
         RadioGroup palettes = new RadioGroup(this);
         int[] accents = isDark() ? PALETTE_ACCENT_DARK : PALETTE_ACCENT_LIGHT;
         for (int i = 0; i < PALETTE_IDS.length; i++) {
+            // Две группы: обычные цвета (первые REGULAR_PALETTES) и особые темы после них
+            if (i == 0) palettes.addView(styleSubheading("Обычные"));
+            if (i == REGULAR_PALETTES) palettes.addView(styleSubheading("Особые"));
             RadioButton rb = styleOption(PALETTE_NAMES[i], accents[i]);
             palettes.addView(rb);
             if (PALETTE_IDS[i].equals(chosen[1])) rb.setChecked(true);
@@ -348,6 +357,17 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Отмена", null)
                 .show();
+    }
+
+    /** Подзаголовок группы тем внутри «Цветовой темы»: мельче и спокойнее основного заголовка. */
+    private TextView styleSubheading(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(themeColor(R.attr.gbMuted));
+        t.setPadding(0, dp(10), 0, dp(2));
+        return t;
     }
 
     private TextView styleHeading(String text) {
@@ -403,6 +423,15 @@ public class MainActivity extends Activity {
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bar));
         setContentView(R.layout.activity_main);
         applyThemeColors();
+        // Запуск со значка, профилей два и больше — сначала окно выбора профиля, как в Chrome.
+        // Ссылки из других приложений, сайты-приложения и пересоздание окна открываются сразу.
+        Intent start = getIntent();
+        if (savedInstanceState == null && start != null && Intent.ACTION_MAIN.equals(start.getAction())
+                && start.getData() == null && Profiles.pickerNeeded(this)) {
+            picking = true;
+            showStartPicker();
+            return;
+        }
         Profiles.emptyTrash(this);       // до создания вкладок: стираем профили, которые не удалось удалить сразу
         webProfile = Profiles.webProfile(this);
         store = new Store(this);
@@ -436,6 +465,13 @@ public class MainActivity extends Activity {
         findBar = findViewById(R.id.findBar);
         findInput = findViewById(R.id.findInput);
         findCount = findViewById(R.id.findCount);
+        googleBar = OtherBrowser.makeBar(this, themeColor(R.attr.gbBar), themeColor(R.attr.gbText), themeColor(R.attr.gbAccent),
+                () -> openElsewhere(current),
+                () -> { if (current != null) { current.googleBlock = false; updateGoogleBar(); } });
+        View webFrame = (View) webContainer.getParent();
+        ViewGroup webParent = (ViewGroup) webFrame.getParent();
+        webParent.addView(googleBar, webParent.indexOfChild(webFrame),
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         applyToolbar();
 
         address.setOnEditorActionListener((v, actionId, event) -> {
@@ -550,6 +586,7 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (picking) return;   // ссылка откроется в выбранном профиле
         handleIntent(intent);
     }
 
@@ -582,7 +619,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        if (!switchingProfile) saveState();
+        if (!switchingProfile && !picking) saveState();
     }
 
     /** Сохраняет вкладки, группы и закладки открытого профиля. */
@@ -1310,12 +1347,13 @@ public class MainActivity extends Activity {
             tab.blocked = 0;
             tab.reader = false;        // новая страница открывается в обычном виде
             tab.readerable = false;
-            tab.readerPage = pageOf(url);
+            tab.readerPage = readerPageOf(url);
             if (tab.speaking) speechGone(tab);   // прежняя страница больше не читается
             tab.audible = false;
             tab.pageLang = "";
             tab.favicon = favicon;
             tab.progress = 0;
+            tab.googleBlock = false;
             if (tab == current) updateUi();
         }
 
@@ -1353,6 +1391,7 @@ public class MainActivity extends Activity {
             checkPageLanguage(tab);
             applyDarkPage(tab, true);
             if (url != null && url.startsWith("http")) view.evaluateJavascript(soundScript(tab.muted), null);
+            checkGoogleBlock(tab, url);
             if (tab == current) updateUi();
         }
 
@@ -1362,7 +1401,7 @@ public class MainActivity extends Activity {
             if (!isReload && !tab.incognito && url != null && (url.startsWith("http://") || url.startsWith("https://")))
                 store.addHistory(isTranslated(url) ? originalUrl(url) : url, view.getTitle());
             // Сайт сменил статью без перезагрузки (адрес изменился не только после #) — выходим из режима чтения
-            String page = pageOf(url);
+            String page = readerPageOf(url);
             if (page != null && !page.equals(tab.readerPage)) {
                 tab.readerPage = page;
                 if (tab.reader) closeReader(tab);
@@ -1651,6 +1690,7 @@ public class MainActivity extends Activity {
         updateSplitButton();
         updateProgress();
         updateTabCount();
+        updateGoogleBar();
     }
 
     private void updateProgress() {
@@ -1672,6 +1712,7 @@ public class MainActivity extends Activity {
             M_PIN = 25, M_MUTE = 26, M_TRANSLATE = 27, M_QR = 28, M_DARK = 29, M_DARK_SITE = 30, M_PIP = 31,
             M_PROFILE = 32, M_TOOLBAR = 33;
     private static final int M_INSTALL_SITE = 60;
+    private static final int M_OTHER_BROWSER = 61;
 
     private void showMenu(View anchor) {
         PopupMenu popup = new PopupMenu(this, anchor);
@@ -1710,6 +1751,7 @@ public class MainActivity extends Activity {
         m.add(0, M_MUTE, 6, "Выключить звук вкладки").setCheckable(true)
                 .setChecked(current != null && current.muted).setEnabled(current != null && current.pendingUrl == null);
         m.add(0, M_SHARE, 6, "Поделиться ссылкой").setEnabled(web);
+        m.add(0, M_OTHER_BROWSER, 6, "Открыть в другом браузере").setEnabled(web);
         m.add(0, M_DESKTOP, 7, "Версия для ПК").setCheckable(true).setChecked(store.desktopMode());
         m.add(0, M_PERF, 7, "Производительный режим").setCheckable(true).setChecked(store.performance());
         int blockedHere = current != null ? current.blocked : 0;
@@ -1746,6 +1788,7 @@ public class MainActivity extends Activity {
                 case M_PIN: if (current != null) setPinned(current, !current.pinned); break;
                 case M_MUTE: toggleMute(current); break;
                 case M_SHARE: share(url); break;
+                case M_OTHER_BROWSER: openElsewhere(current); break;
                 case M_DESKTOP: toggleDesktopMode(); break;
                 case M_PERF: togglePerformance(); break;
                 case M_INCOG: newIncognitoTab(); break;
@@ -2029,6 +2072,29 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ───── Открыть в другом браузере. Google не пускает в аккаунт из встроенных браузеров — ─────
+    // ───── на его странице отказа появляется полоса с кнопкой. Проверку Google мы не обходим. ─────
+
+    private void checkGoogleBlock(Tab tab, String url) {
+        OtherBrowser.detect(tab.view, url, blocked -> {
+            if (tab.closed || !java.util.Objects.equals(url, tab.view.getUrl())) return;
+            tab.googleBlock = blocked;
+            if (tab == current) updateGoogleBar();
+        });
+    }
+
+    private void updateGoogleBar() {
+        if (googleBar == null) return;
+        googleBar.setVisibility(current != null && current.googleBlock && current.pendingUrl == null ? View.VISIBLE : View.GONE);
+    }
+
+    /** Со страницы отказа Google — сайт, куда шли; иначе — открытая страница. */
+    private void openElsewhere(Tab t) {
+        if (t == null) return;
+        String url = t.googleBlock && t.pendingUrl == null ? OtherBrowser.blockTarget(t.view) : displayUrl(t);
+        OtherBrowser.open(this, url);
+    }
+
     private void share(String url) {
         Intent send = new Intent(Intent.ACTION_SEND);
         send.setType("text/plain");
@@ -2187,6 +2253,144 @@ public class MainActivity extends Activity {
         return av;
     }
 
+    // ───── Выбор профиля при запуске: карточки профилей во весь экран ─────
+
+    private void showStartPicker() {
+        List<Profiles.Profile> list = Profiles.list(this);
+        String last = Profiles.current(this);
+        int text = themeColor(R.attr.gbText), muted = themeColor(R.attr.gbMuted), accent = themeColor(R.attr.gbAccent);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setGravity(Gravity.CENTER_HORIZONTAL);
+        page.setPadding(dp(20), dp(48), dp(20), dp(32));
+
+        android.widget.ImageView logo = new android.widget.ImageView(this);
+        logo.setImageResource(R.mipmap.ic_launcher);
+        page.addView(logo, new LinearLayout.LayoutParams(dp(56), dp(56)));
+        TextView title = new TextView(this);
+        title.setText("Кто пользуется Glassbrowser?");
+        title.setTextSize(22);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(text);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, dp(14), 0, dp(6));
+        page.addView(title);
+        TextView lead = new TextView(this);
+        lead.setText("У каждого профиля свои входы на сайты, закладки, история и вкладки.");
+        lead.setTextColor(muted);
+        lead.setGravity(Gravity.CENTER);
+        lead.setPadding(0, 0, 0, dp(22));
+        page.addView(lead);
+
+        // Карточки по 2–4 в ряд, в зависимости от ширины экрана
+        int widthDp = getResources().getConfiguration().screenWidthDp;
+        int cols = Math.max(2, Math.min(4, (widthDp - 40) / 150));
+        android.widget.GridLayout grid = new android.widget.GridLayout(this);
+        grid.setColumnCount(cols);
+        View focus = null;
+        for (Profiles.Profile p : list) {
+            boolean isLast = p.id.equals(last);
+            View card = pickerCard(profileAvatar(p, 64), p.name, isLast ? "Последний" : "", isLast, text, muted, accent);
+            card.setContentDescription("Открыть профиль " + p.name);
+            card.setOnClickListener(v -> pickStartProfile(p.id));
+            if (isLast) focus = card;
+            grid.addView(card, pickerCell());
+        }
+        if (list.size() < Profiles.MAX) {
+            TextView plus = new TextView(this);
+            plus.setText("+");
+            plus.setTextSize(30);
+            plus.setTextColor(accent);
+            plus.setGravity(Gravity.CENTER);
+            GradientDrawable pb = new GradientDrawable();
+            pb.setShape(GradientDrawable.OVAL);
+            pb.setColor((accent & 0x00FFFFFF) | 0x22000000);
+            plus.setBackground(pb);
+            plus.setLayoutParams(new LinearLayout.LayoutParams(dp(64), dp(64)));
+            View add = pickerCard(plus, "Добавить", "Новый профиль", false, text, muted, accent);
+            add.setContentDescription("Добавить профиль");
+            add.setOnClickListener(v -> editProfile(null));
+            grid.addView(add, pickerCell());
+        }
+        page.addView(grid);
+
+        android.widget.CheckBox show = new android.widget.CheckBox(this);
+        show.setText("Показывать при запуске");
+        show.setTextColor(text);
+        show.setButtonTintList(ColorStateList.valueOf(accent));
+        show.setChecked(Profiles.pickerOn(this));
+        show.setOnCheckedChangeListener((v, on) -> Profiles.setPickerOn(this, on));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(20);
+        page.addView(show, clp);
+        TextView note = new TextView(this);
+        note.setText("Без этого окна браузер открывается в последнем профиле. Включить снова можно в меню «Профиль».");
+        note.setTextSize(12);
+        note.setTextColor(muted);
+        note.setGravity(Gravity.CENTER);
+        note.setPadding(0, dp(6), 0, 0);
+        page.addView(note);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(themeColor(R.attr.gbBar));
+        FrameLayout center = new FrameLayout(this);
+        center.addView(page, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        scroll.addView(center);
+        setContentView(scroll);
+        if (focus != null) focus.requestFocus();
+    }
+
+    private android.widget.GridLayout.LayoutParams pickerCell() {
+        android.widget.GridLayout.LayoutParams lp = new android.widget.GridLayout.LayoutParams(
+                android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f),
+                android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED));
+        lp.width = 0;
+        lp.setMargins(dp(6), dp(6), dp(6), dp(6));
+        return lp;
+    }
+
+    private View pickerCard(View avatar, String name, String sub, boolean highlight, int text, int muted, int accent) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setPadding(dp(8), dp(16), dp(8), dp(12));
+        card.setFocusable(true);
+        card.setClickable(true);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(14));
+        bg.setColor((text & 0x00FFFFFF) | 0x0A000000);
+        bg.setStroke(dp(highlight ? 2 : 1), highlight ? accent : (muted & 0x00FFFFFF) | 0x55000000);
+        card.setBackground(new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf((accent & 0x00FFFFFF) | 0x33000000), bg, null));
+        card.addView(avatar);
+        TextView n = new TextView(this);
+        n.setText(name);
+        n.setTextSize(15);
+        n.setTypeface(Typeface.DEFAULT_BOLD);
+        n.setTextColor(text);
+        n.setSingleLine(true);
+        n.setEllipsize(TextUtils.TruncateAt.END);
+        n.setGravity(Gravity.CENTER);
+        n.setPadding(0, dp(10), 0, dp(2));
+        card.addView(n, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView s = new TextView(this);
+        s.setText(sub);
+        s.setTextSize(12);
+        s.setTextColor(highlight ? accent : muted);
+        s.setGravity(Gravity.CENTER);
+        s.setSingleLine(true);
+        card.addView(s, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return card;
+    }
+
+    /** Выбрали профиль при запуске: окно пересоздаётся уже в нём (вкладки ещё не открывались, сохранять нечего). */
+    private void pickStartProfile(String id) {
+        if (Profiles.find(Profiles.list(this), id) == null) return;
+        Profiles.setCurrent(this, id);
+        recreate();   // picking остаётся true до пересоздания, чтобы onPause не стёр вкладки профиля
+    }
+
     private void showProfiles() {
         if (!Profiles.supported()) {
             new AlertDialog.Builder(this).setTitle("Профили")
@@ -2243,6 +2447,24 @@ public class MainActivity extends Activity {
             });
             row.setOnLongClickListener(v -> { profileActions(p, isCurrent, dialog[0]); return true; });
             box.addView(row);
+        }
+        if (!picking) {
+            android.widget.CheckBox show = new android.widget.CheckBox(this);
+            show.setText("Показывать выбор профиля при запуске");
+            show.setTextColor(getColor(R.color.text));
+            show.setButtonTintList(ColorStateList.valueOf(themeColor(R.attr.gbAccent)));
+            show.setChecked(Profiles.pickerOn(this));
+            show.setPadding(dp(8), dp(8), dp(8), dp(8));
+            show.setOnCheckedChangeListener((v, on) -> Profiles.setPickerOn(this, on));
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.setMargins(dp(8), dp(8), dp(8), 0);
+            box.addView(show, slp);
+            TextView showNote = new TextView(this);
+            showNote.setText("Окно с профилями появляется, когда профилей два и больше. Без него браузер открывается в последнем профиле.");
+            showNote.setTextSize(12);
+            showNote.setTextColor(getColor(R.color.muted));
+            showNote.setPadding(dp(16), 0, dp(16), dp(8));
+            box.addView(showNote);
         }
         ScrollView scroll = new ScrollView(this);
         scroll.addView(box);
@@ -2333,7 +2555,10 @@ public class MainActivity extends Activity {
             String id = Profiles.add(this, name, color[0]);
             if (id == null) { toast("Больше профилей добавить нельзя"); return; }
             if (v == d.getButton(AlertDialog.BUTTON_POSITIVE)) switchProfile(id);
-            else toast("Профиль «" + name + "» создан");
+            else {
+                toast("Профиль «" + name + "» создан");
+                if (picking) showStartPicker();
+            }
         };
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(done);
         if (p == null) d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(done);
@@ -2362,6 +2587,7 @@ public class MainActivity extends Activity {
 
     /** Открывает другой профиль: сохраняет вкладки этого и пересоздаёт окно. */
     private void switchProfile(String id) {
+        if (picking) { pickStartProfile(id); return; }
         boolean incog = false;
         for (Tab t : tabs) incog |= t.incognito;
         Runnable go = () -> {
@@ -2682,6 +2908,27 @@ public class MainActivity extends Activity {
         return url != null && (url.startsWith("http://") || url.startsWith("https://"));
     }
 
+    /** Google Документ: текст редактор рисует сам, режим чтения берёт его из простого вида документа. */
+    static final java.util.regex.Pattern GOOGLE_DOC =
+            java.util.regex.Pattern.compile("^https://docs\\.google\\.com/document/(u/\\d+/)?d/[A-Za-z0-9_-]{20,}.*");
+
+    private static boolean isGoogleDoc(String url) {
+        return url != null && GOOGLE_DOC.matcher(url).matches();
+    }
+
+    static final java.util.regex.Pattern GOOGLE_DOC_PAGE =
+            java.util.regex.Pattern.compile("^https://docs\\.google\\.com/document/(u/\\d+/)?d/[A-Za-z0-9_-]{20,}");
+
+    /**
+     * «Та же ли это страница» для режима чтения: адрес без части после #. У Google Документа — сам документ:
+     * редактор сам дописывает в адрес вкладку документа (?tab=…), это не новая страница.
+     */
+    private static String readerPageOf(String url) {
+        if (url == null) return null;
+        java.util.regex.Matcher m = GOOGLE_DOC_PAGE.matcher(url);
+        return m.lookingAt() ? m.group() : pageOf(url);
+    }
+
     /** Адрес страницы без части после #. */
     private static String pageOf(String url) {
         if (url == null) return null;
@@ -2699,6 +2946,10 @@ public class MainActivity extends Activity {
     }
 
     private String readerOptions() {
+        return readerOptions(false);
+    }
+
+    private String readerOptions(boolean speakAfter) {
         int i = Math.max(0, java.util.Arrays.asList(PALETTE_IDS).indexOf(Store.palette(this)));
         int size = validReaderSize(store.readerSize()) ? store.readerSize() : 18;
         String font = "sans".equals(store.readerFont()) ? "sans" : "serif";
@@ -2711,6 +2962,7 @@ public class MainActivity extends Activity {
                     .put("accent", hex(PALETTE_ACCENT_LIGHT[i]))
                     .put("accentDark", hex(PALETTE_ACCENT_DARK[i]))
                     .put("mobile", true)
+                    .put("speakAfter", speakAfter)
                     .toString();
         } catch (Exception e) {
             return "{}";
@@ -2720,6 +2972,11 @@ public class MainActivity extends Activity {
     /** Похожа ли страница на статью — тогда рядом с адресной строкой появляется кнопка режима чтения. */
     private void checkReaderable(Tab tab) {
         if (tab.closed || tab.pendingUrl != null || !isWeb(tab.view.getUrl())) return;
+        if (isGoogleDoc(tab.view.getUrl())) {
+            tab.readerable = true;
+            if (tab == current) updateReaderButton();
+            return;
+        }
         if (readerableScript == null) readerableScript = readAsset("reader/Readability-readerable.js");
         if (readerableScript.isEmpty()) return;
         final String page = pageOf(tab.view.getUrl());
@@ -2738,6 +2995,10 @@ public class MainActivity extends Activity {
     }
 
     private void openReader(Tab tab) {
+        openReader(tab, false);
+    }
+
+    private void openReader(Tab tab, boolean speakAfter) {
         if (tab.closed || tab.pendingUrl != null || tab.reader || !isWeb(tab.view.getUrl())) return;
         if (readerOpenScript == null) {
             String readability = readAsset("reader/Readability.js");
@@ -2748,7 +3009,7 @@ public class MainActivity extends Activity {
         hideKeyboard();
         address.clearFocus();
         tab.view.evaluateJavascript("(function(){var module;" + readerOpenScript
-                + "\n;return window.__glassReader.open(" + readerOptions() + ");})()", result -> {
+                + "\n;return window.__glassReader.open(" + readerOptions(speakAfter) + ");})()", result -> {
             boolean ok = false;
             try { ok = result != null && new JSONObject(result).optBoolean("ok"); } catch (Exception ignored) { }
             if (tab.closed) return;
@@ -2845,6 +3106,8 @@ public class MainActivity extends Activity {
         if (tab.closed || tab.pendingUrl != null || !isWeb(tab.view.getUrl())) return;
         if (speakScript == null) speakScript = readAsset("reader/speak.js");
         if (speakScript.isEmpty()) { toast("Чтение вслух недоступно"); return; }
+        // Google Документ читается вслух из режима чтения: сначала открываем его, он сам попросит начать чтение
+        if (isGoogleDoc(tab.view.getUrl()) && !tab.reader) { openReader(tab, true); return; }
         if (speakingTab != null && speakingTab != tab) stopSpeak(speakingTab);   // одновременно читается одна страница
         ensureTts(null);   // синтезатор запускается заранее, пока страница готовит текст
         tab.view.evaluateJavascript("(function(){" + speakScript
@@ -3458,6 +3721,7 @@ public class MainActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
+        if (picking) { super.onBackPressed(); return; }
         if (customView != null) { exitFullscreen(); return; }
         if (tabsOverlay.getVisibility() == View.VISIBLE) { hideTabs(); return; }
         if (findBar.getVisibility() == View.VISIBLE) { closeFind(); return; }

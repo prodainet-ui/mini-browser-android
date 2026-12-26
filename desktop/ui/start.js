@@ -321,30 +321,51 @@ $('city').addEventListener('click', () => {
 
 // ───────────────────────────── Курсы валют ─────────────────────────────
 
-const CURRENCIES = [
-  ['USD', 'Доллар США'], ['EUR', 'Евро'], ['RUB', 'Российский рубль'], ['CNY', 'Китайский юань'],
-];
+// Какие валюты показывать и в каком порядке, выбирают в «Настроить виджеты» (widgets.js)
+const DEFAULT_CURRENCIES = ['USD', 'EUR', 'RUB', 'CNY'];
+const CURRENCY_NAMES = { USD: 'Доллар США', EUR: 'Евро', RUB: 'Российский рубль', CNY: 'Китайский юань' };
+const chosenCurrencies = () => (window.gbWidgets ? window.gbWidgets.currencies() : DEFAULT_CURRENCIES);
+const currencyName = code => (window.gbWidgets ? window.gbWidgets.currencyName(code) : CURRENCY_NAMES[code] || code);
+// Для валют дешевле тенге (сум, вона) двух знаков после запятой мало
+const money = v => v.toLocaleString('ru-RU', Math.abs(v) >= 1 || v === 0
+  ? { minimumFractionDigits: 2, maximumFractionDigits: 2 }
+  : { maximumSignificantDigits: 3 });
+let lastRates = null;
 
 async function loadRates() {
   if (!bridge) { $('rates-body').textContent = 'Курсы доступны только в Glassbrowser.'; return; }
   try {
     const r = await bridge.rates();
     if (!r || !r.rates) throw new Error('empty');
-    $('rates-source').textContent = r.source;
-    $('rates-body').className = '';
-    $('rates-body').innerHTML = CURRENCIES.filter(([code]) => r.rates[code]).map(([code, name]) => {
-      const x = r.rates[code];
-      const value = x.value.toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-      const chg = typeof x.change === 'number' && x.change !== 0
-        ? `<span class="chg ${x.change > 0 ? 'up' : 'down'}">${x.change > 0 ? '▲' : '▼'} ${Math.abs(x.change).toLocaleString('ru-RU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>`
-        : '';
-      return `<div class="rate"><span class="code">${code}</span><span class="name">${name}</span>
-        <span class="value">${value}${chg}</span></div>`;
-    }).join('');
+    lastRates = r;
+    window.gbWidgets?.setAvailable(Object.keys(r.rates));
+    renderRates();
   } catch {
     $('rates-body').textContent = 'Не удалось загрузить курсы. Проверьте подключение к интернету.';
   }
 }
+
+function renderRates() {
+  const r = lastRates;
+  if (!r) return;
+  $('rates-source').textContent = r.source;
+  const codes = chosenCurrencies();
+  if (!codes.length) {
+    $('rates-body').className = 'muted';
+    $('rates-body').textContent = 'Валюты не выбраны. Добавьте их в «Настроить виджеты».';
+    return;
+  }
+  $('rates-body').className = '';
+  $('rates-body').innerHTML = codes.filter(code => r.rates[code]).map(code => {
+    const x = r.rates[code];
+    const chg = typeof x.change === 'number' && x.change !== 0
+      ? `<span class="chg ${x.change > 0 ? 'up' : 'down'}">${x.change > 0 ? '▲' : '▼'} ${money(Math.abs(x.change))}</span>`
+      : '';
+    return `<div class="rate"><span class="code">${code}</span><span class="name">${currencyName(code)}</span>
+      <span class="value">${money(x.value)}${chg}</span></div>`;
+  }).join('') || '<div class="muted">Для выбранных валют сегодня нет курса.</div>';
+}
+if (window.gbWidgets) window.gbWidgets.onCurrencies = renderRates;
 
 // ───────────────────────────── Оформление ─────────────────────────────
 

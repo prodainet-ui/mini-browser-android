@@ -5,13 +5,16 @@
  * Браузер выполняет его вместе с Readability.js внутри одной функции, поэтому имена не попадают
  * в глобальную область страницы. Наружу виден только window.__glassReader:
  *
- *   open(opts)  — найти текст статьи и показать его поверх страницы; вернёт { ok, title }
+ *   open(opts)  — найти текст статьи и показать его поверх страницы; вернёт { ok, title }.
+ *                 На Google Документе текст загружается из простого вида документа — тогда
+ *                 вернёт { ok: true, pending: true } сразу, а если не получится, пришлёт { type: 'close' }.
  *   apply(opts) — поменять размер, шрифт и фон, не перестраивая статью
  *   close()     — убрать режим чтения и вернуть страницу как была
- *   isOpen()
+ *   isOpen(), isPending() — открыт ли / загружается ли ещё текст Google Документа
  *   content(), lang() — текст статьи и её язык (для чтения вслух, reader/speak.js)
  *
- * opts: { size, font: 'serif'|'sans', bg: 'auto'|'light'|'sepia'|'dark', dark, accent, accentDark, mobile }
+ * opts: { size, font: 'serif'|'sans', bg: 'auto'|'light'|'sepia'|'dark', dark, accent, accentDark, mobile,
+ *         speakAfter: true — как только статья появится, прислать { type: 'speak' } (чтение вслух Google Документа) }
  *
  * Обратно в браузер сообщения идут через console.log со строкой-меткой (её ловит браузер):
  *   __glassreader__{"type":"prefs","size":19,"font":"serif","bg":"auto"}
@@ -103,6 +106,160 @@
       if (el.tagName === 'IFRAME') el.setAttribute('allowfullscreen', '');
     }
   }
+
+  // ───── Google Документы ─────
+  // Редактор Google Документов рисует текст сам (на canvas), поэтому в странице нет обычного текста.
+  // Тот же документ Google отдаёт в «простом виде» (/mobilebasic) — обычной HTML-страницей.
+  // Её забираем запросом с той же страницы docs.google.com: со входом, который уже есть в браузере,
+  // и никуда больше текст не уходит. XMLHttpRequest с responseType 'document' разбирает HTML сам,
+  // без innerHTML — на Google Документах innerHTML запрещён правилами страницы (Trusted Types).
+
+  var GDOC_PATH = /^\/document\/(u\/\d+\/)?d\/([A-Za-z0-9_-]{20,})(\/|$)/;
+
+  function gdocUrl() {
+    if (location.protocol !== 'https:' || location.hostname !== 'docs.google.com') return null;
+    var m = location.pathname.match(GDOC_PATH);
+    if (!m) return null;
+    var url = '/document/' + (m[1] || '') + 'd/' + m[2] + '/mobilebasic';
+    // Документы «по ссылке» иногда открываются только с ключом из адреса
+    var key = null;
+    try { key = new URLSearchParams(location.search).get('resourcekey'); } catch (e) { key = null; }
+    if (key && /^[A-Za-z0-9_-]{1,200}$/.test(key)) url += '?resourcekey=' + key;
+    return url;
+  }
+
+  function loadGdoc(url, done) {
+    var finished = false;
+    var finish = function (article, why) { if (!finished) { finished = true; done(article, why); } };
+    var xhr;
+    try {
+      xhr = new XMLHttpRequest();
+      xhr.open('GET', url, true);
+      xhr.responseType = 'document';
+      xhr.timeout = 25000;
+    } catch (e) { finish(null, 'error'); return null; }
+    xhr.onload = function () {
+      var doc = xhr.responseXML;
+      var at = '';
+      try { at = new URL(xhr.responseURL || url, location.href).hostname; } catch (e) { at = ''; }
+      if (xhr.status !== 200 || !doc || (at && at !== 'docs.google.com')) { finish(null, 'access'); return; }
+      var article = null;
+      try { article = gdocArticle(doc); } catch (e) { article = null; }
+      finish(article, article ? '' : 'empty');
+    };
+    // Нет доступа или нужно войти: Google уводит на страницу входа другого сайта — запрос не проходит
+    xhr.onerror = function () { finish(null, 'access'); };
+    xhr.ontimeout = function () { finish(null, 'error'); };
+    try { xhr.send(); } catch (e) { finish(null, 'error'); }
+    return xhr;
+  }
+
+  // Классы Google вида .c3{font-weight:700} → какие из них жирные, курсивные и т. д.
+  function gdocClassStyles(doc) {
+    var map = {};
+    var sheets = doc.querySelectorAll('style');
+    var re = /\.([A-Za-z][\w-]*)\s*\{([^}]*)\}/g;
+    for (var i = 0; i < sheets.length; i++) {
+      var text = sheets[i].textContent || '';
+      var m;
+      re.lastIndex = 0;
+      while ((m = re.exec(text))) {
+        var rule = m[2].toLowerCase();
+        var s = map[m[1]] || (map[m[1]] = {});
+        if (/font-weight:\s*(700|800|900|bold)/.test(rule)) s.b = true;
+        if (/font-style:\s*italic/.test(rule)) s.i = true;
+        if (/text-decoration:[^;]*underline/.test(rule)) s.u = true;
+        if (/text-decoration:[^;]*line-through/.test(rule)) s.s = true;
+        if (/vertical-align:\s*super/.test(rule)) s.sup = true;
+        if (/vertical-align:\s*sub/.test(rule)) s.sub = true;
+      }
+    }
+    return map;
+  }
+
+  function gdocWrap(span, styles) {
+    var cls = (span.getAttribute('class') || '').split(/\s+/);
+    var f = {};
+    cls.forEach(function (c) {
+      var s = styles[c];
+      if (s) Object.keys(s).forEach(function (k) { f[k] = true; });
+    });
+    var inLink = !!(span.closest('a') || span.querySelector('a'));
+    var tags = [];
+    if (f.b) tags.push('strong');
+    if (f.i) tags.push('em');
+    if (f.u && !inLink) tags.push('u');
+    if (f.s) tags.push('s');
+    if (f.sup) tags.push('sup'); else if (f.sub) tags.push('sub');
+    if (!tags.length) return;
+    var outer = document.createElement(tags[0]);
+    var inner = outer;
+    for (var i = 1; i < tags.length; i++) { var t = document.createElement(tags[i]); inner.appendChild(t); inner = t; }
+    while (span.firstChild) inner.appendChild(span.firstChild);
+    span.appendChild(outer);
+  }
+
+  // Ссылки Google ведут через google.com/url?q=… — оставляем сам адрес
+  function gdocLink(a) {
+    var href = a.getAttribute('href') || '';
+    var u;
+    try { u = new URL(href, location.href); } catch (e) { return; }
+    if (/^(www\.)?google\.[a-z.]+$/.test(u.hostname) && u.pathname === '/url') {
+      var q = u.searchParams.get('q');
+      if (q && /^https?:\/\//i.test(q)) a.setAttribute('href', q);
+    }
+  }
+
+  function gdocTitle(doc) {
+    var t = (document.title || doc.title || '').replace(/\s+[-–—]\s+Google[^-–—]*$/, '').trim();
+    return t || 'Документ';
+  }
+
+  function gdocArticle(doc) {
+    var styles = gdocClassStyles(doc);
+    var root = doc.getElementById('contents') || doc.querySelector('.doc-content') || doc.body;
+    if (!root) return null;
+    var box = document.createElement('div');
+    for (var n = root.firstChild; n; n = n.nextSibling) {
+      if (n.nodeType === 1 && /^(SCRIPT|STYLE|NOSCRIPT|LINK|META)$/.test(n.tagName)) continue;
+      box.appendChild(document.importNode(n, true));
+    }
+    var drop = box.querySelectorAll('script, style, noscript, link, meta');
+    for (var d = 0; d < drop.length; d++) drop[d].remove();
+
+    // «Название» и «Подзаголовок» Google — обычные абзацы с особым классом
+    box.querySelectorAll('p.title, p.subtitle').forEach(function (p) {
+      var h = document.createElement(p.classList.contains('title') ? 'h2' : 'h3');
+      while (p.firstChild) h.appendChild(p.firstChild);
+      if (p.id) h.id = p.id;
+      p.replaceWith(h);
+    });
+    box.querySelectorAll('span[class]').forEach(function (s) { gdocWrap(s, styles); });
+    box.querySelectorAll('a[href]').forEach(gdocLink);
+    // Пустые строки между абзацами
+    box.querySelectorAll('p, h1, h2, h3, h4, h5, h6').forEach(function (p) {
+      if (!(p.textContent || '').trim() && !p.querySelector('img, svg, iframe, video')) p.remove();
+    });
+    box.querySelectorAll('[class]').forEach(function (el) { el.removeAttribute('class'); });
+
+    var text = (box.textContent || '').trim();
+    if (text.length < 1 && !box.querySelector('img')) return null;
+    return {
+      title: gdocTitle(doc),
+      content: box,
+      textContent: text,
+      byline: '',
+      siteName: 'Google Документы',
+      lang: '',   // язык определит чтение вслух по самому тексту
+      dir: '',
+    };
+  }
+
+  var GDOC_FAIL = {
+    access: 'Не получилось открыть текст документа: похоже, нет доступа к нему или нужно войти в аккаунт Google',
+    empty: 'В этом документе не нашлось текста для режима чтения',
+    error: 'Не получилось загрузить текст документа. Проверьте интернет и попробуйте ещё раз',
+  };
 
   function readingMinutes(text) {
     var words = (text || '').trim().split(/\s+/).filter(Boolean).length;
@@ -354,8 +511,9 @@
     else saved.meta.setAttribute('content', saved.content);
   }
 
-  // Короткое сообщение поверх страницы (например, «статья не найдена»)
-  function toast(text) {
+  // Короткое сообщение поверх страницы (например, «статья не найдена»).
+  // ms = 0 — висит, пока не убрать; возвращает функцию, которая его убирает.
+  function toast(text, ms) {
     var host = makeHost();
     host.style.setProperty('pointer-events', 'none', 'important');
     host.style.setProperty('background', 'transparent', 'important');
@@ -368,23 +526,57 @@
     shadow.appendChild(t);
     (document.documentElement || document.body).appendChild(host);
     setTimeout(function () { t.classList.add('show'); }, 10);
-    setTimeout(function () { t.classList.remove('show'); }, 2600);
-    setTimeout(function () { host.remove(); }, 3000);
+    var gone = false;
+    var hide = function () {
+      if (gone) return;
+      gone = true;
+      t.classList.remove('show');
+      setTimeout(function () { host.remove(); }, 400);
+    };
+    if (ms !== 0) setTimeout(hide, ms || 2600);
+    return hide;
   }
 
   function stop(e) { e.stopPropagation(); }
 
+  var pending = null;    // текст Google Документа ещё загружается
+
   function open(opts) {
     setPrefs(opts);
+    var speakAfter = !!(opts && opts.speakAfter === true);   // сразу после открытия — читать вслух
     if (state) { paint(); return { ok: true, title: state.title }; }
+    if (pending) { if (speakAfter) pending.speak = true; return { ok: true, pending: true }; }
     if (!document.documentElement) return { ok: false };
+
+    var gdoc = gdocUrl();
+    if (gdoc) {
+      var p = pending = { speak: speakAfter, hide: null, xhr: null };
+      p.hide = toast('Загружаю текст документа…', 0);
+      p.xhr = loadGdoc(gdoc, function (article, why) {
+        if (pending !== p) return;   // режим чтения уже закрыли
+        pending = null;
+        p.hide();
+        if (!article) {
+          toast(GDOC_FAIL[why] || GDOC_FAIL.error, 4500);
+          send({ type: 'close' });
+          return;
+        }
+        show(article);
+        if (p.speak) send({ type: 'speak' });
+      });
+      return { ok: true, pending: true, title: document.title };
+    }
 
     var article = extract();
     if (!article) {
       toast('На этой странице не нашлось текста статьи для режима чтения');
       return { ok: false };
     }
+    show(article);
+    return { ok: true, title: state.title };
+  }
 
+  function show(article) {
     var host = makeHost();
     var shadow = host.attachShadow({ mode: 'closed' });
     attachCss(shadow);
@@ -484,10 +676,16 @@
     paint();
     speakHook();
     try { scroller.focus({ preventScroll: true }); } catch (e) { scroller.focus(); }
-    return { ok: true, title: h1.textContent };
   }
 
   function close() {
+    if (pending) {
+      var p = pending;
+      pending = null;
+      p.hide();
+      try { if (p.xhr) p.xhr.abort(); } catch (e) { /* запрос уже закончился */ }
+      return true;
+    }
     if (!state) return false;
     var st = state;
     state = null;
@@ -512,6 +710,7 @@
     value: Object.freeze({
       open: open, close: close, apply: apply,
       isOpen: function () { return !!state; },
+      isPending: function () { return !!pending; },
       content: function () { return state ? state.article : null; },
       lang: function () { return state ? state.lang : ''; },
     }),

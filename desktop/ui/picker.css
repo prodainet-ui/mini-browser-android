@@ -1,0 +1,30 @@
+/* Окно выбора профиля при запуске. Цвета и тема — из style-page.css. */
+html, body { height: 100%; }
+body { display: flex; align-items: center; justify-content: center; overflow: auto; user-select: none; }
+.pk { width: 100%; max-width: 720px; padding: 28px 24px; text-align: center; }
+.pk-logo { width: 52px; height: 52px; margin-bottom: 10px; }
+h1 { font-size: 26px; font-weight: 600; margin: 0 0 6px; }
+.pk-lead { color: var(--muted); margin: 0 0 26px; }
+.pk-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-bottom: 26px; }
+.pk-card {
+  width: 148px; padding: 18px 10px 14px; border-radius: 14px; border: 1px solid var(--line);
+  background: var(--card); color: var(--text); font: inherit; cursor: var(--gb-hand, pointer);
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  transition: border-color .15s, background .15s, box-shadow .15s, transform .15s;
+}
+.pk-card:hover { border-color: var(--accent); box-shadow: 0 4px 14px rgba(0, 0, 0, .12); transform: translateY(-2px); }
+.pk-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pk-card.last { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.pk-avatar {
+  width: 72px; height: 72px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  color: #fff; font-size: 30px; font-weight: 600; background: var(--pf, #1a73e8);
+}
+.pk-name { font-weight: 600; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pk-sub { font-size: 12px; color: var(--muted); min-height: 16px; }
+.pk-card.last .pk-sub { color: var(--accent); font-weight: 600; }
+.pk-card.add { border-style: dashed; background: transparent; }
+.pk-card.add .pk-avatar { background: var(--accent-soft); color: var(--accent); font-weight: 400; font-size: 38px; }
+.pk-check { display: inline-flex; align-items: center; gap: 8px; cursor: var(--gb-hand, pointer); }
+.pk-check input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; cursor: inherit; }
+.pk-note { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+.busy .pk-card { pointer-events: none; opacity: .6; }

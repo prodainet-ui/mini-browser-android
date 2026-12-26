@@ -11,6 +11,7 @@ const { pathToFileURL } = require('url');
 const cursors = require('./cursors');
 const qr = require('./qr');
 const webapps = require('./webapps');
+const external = require('./external');
 
 const APP_NAME = 'Glassbrowser';
 // Тестовая версия «в разработке»: номер вида 2.1.0-beta.1. Обычная версия (2.1.0) снимает метку.
@@ -37,6 +38,7 @@ const SEARCH = 'https://www.google.com/search?q=';
 const CHROME_HEIGHT = 112;   // полоса вкладок 38 + адресная строка 44 + закладки 30
 const BOOKMARKS_HEIGHT = 30;
 const FIND_HEIGHT = 40;
+const NOTICE_HEIGHT = 40;   // полоса «Google не пускает в аккаунт из этого браузера»
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 
 // Убираем «Electron» из User-Agent — некоторые сайты иначе считают браузер устаревшим.
@@ -102,7 +104,8 @@ function loadProfiles() {
   if (!list.some(p => p.id === DEFAULT_PROFILE)) list.unshift({ id: DEFAULT_PROFILE, name: 'Основной', color: 'blue' });
   const current = list.some(p => p.id === raw.current) ? raw.current : DEFAULT_PROFILE;
   const trash = (Array.isArray(raw.trash) ? raw.trash : []).filter(id => typeof id === 'string' && /^[a-z0-9]{1,24}$/.test(id) && id !== DEFAULT_PROFILE);
-  return { current, list, trash };
+  // picker — показывать окно выбора профиля при запуске; skipPickerUntil — браузер сам себя перезапускает, выбор не нужен
+  return { current, list, trash, picker: raw.picker !== false, skipPickerUntil: Number(raw.skipPickerUntil) || 0 };
 }
 
 function saveProfiles() {
@@ -119,12 +122,18 @@ const argProfile = argv => (argv.find(a => typeof a === 'string' && a.startsWith
 const startProfile = argProfile(process.argv);
 if (profiles.list.some(p => p.id === startProfile)) profiles.current = startProfile;
 const ACTIVE_PROFILE = profiles.current;
+// Окно выбора профиля пропускаем, если профиль уже назван (меню значка, сайт-приложение)
+// или браузер только что перезапустил сам себя (смена профиля, установка обновления).
+const PROFILE_NAMED = profiles.list.some(p => p.id === startProfile);
+const SELF_RELAUNCH = profiles.skipPickerUntil > Date.now() && profiles.skipPickerUntil - Date.now() < 5 * 60000;
+profiles.skipPickerUntil = 0;
 // Cookie, хранилище сайтов и кэш профиля — в его собственной папке (до запуска приложения, иначе не сработает)
 if (ACTIVE_PROFILE !== DEFAULT_PROFILE) app.setPath('sessionData', profileDir(ACTIVE_PROFILE));
 
 // ───────────────────────────── Состояние ─────────────────────────────
 
 let win = null;
+let pickerWin = null;       // окно выбора профиля при запуске
 let chrome = null;          // панель браузера (вкладки, адресная строка, закладки)
 const tabs = [];
 let activeId = null;
@@ -160,6 +169,14 @@ if (!app.requestSingleInstanceLock()) {
     const siteId = webapps.idFromArgv(argv);
     if (siteId && openSiteApp(siteId)) return;
     const asked = argProfile(argv);
+    if (pickerWin) {   // ещё выбирают профиль: названный профиль открываем, иначе показываем окно выбора
+      if (profiles.list.some(p => p.id === asked)) { pickProfile(asked); return; }
+      const u = argv.find(a => /^https?:\/\//i.test(a));
+      if (u && !pickerUrls.includes(u)) pickerUrls.push(u);
+      if (pickerWin.isMinimized()) pickerWin.restore();
+      pickerWin.focus();
+      return;
+    }
     if (asked && asked !== ACTIVE_PROFILE && profiles.list.some(p => p.id === asked)) { switchProfile(asked); return; }
     const url = argv.find(a => /^https?:\/\//i.test(a));
     if (!win) { createMainWindow(); if (url) createTab(url); return; }
@@ -204,7 +221,89 @@ function start() {
   // Запуск с ярлыка сайта-приложения: только его окно, без окна браузера
   const siteId = webapps.idFromArgv(process.argv);
   if (siteId && openSiteApp(siteId)) return;
+  if (shouldShowPicker()) openPicker();
+  else createMainWindow();
+}
+
+// ───── Выбор профиля при запуске: карточки профилей, как в Chrome ─────
+
+const pickerUrls = [];      // ссылки, открытые, пока окно выбора на экране
+
+function shouldShowPicker() {
+  return profiles.list.length > 1 && profiles.picker && !PROFILE_NAMED && !SELF_RELAUNCH && !webapps.idFromArgv(process.argv);
+}
+
+function openPicker() {
+  const dark = nativeTheme.shouldUseDarkColors;
+  pickerWin = new BrowserWindow({
+    width: 780, height: 560, minWidth: 520, minHeight: 440, center: true, show: false,
+    title: `${APP_NAME} — выбор профиля`,
+    icon: path.join(__dirname, 'ui', 'icon.png'),
+    backgroundColor: dark ? '#202124' : '#f6f7f9',
+    autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'picker-preload.js'), contextIsolation: true, sandbox: true },
+  });
+  const wc = pickerWin.webContents;
+  wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+  wc.on('will-navigate', e => e.preventDefault());
+  wc.on('dom-ready', () => applyCursor(wc));
+  pickerWin.once('ready-to-show', () => pickerWin?.show());
+  pickerWin.on('closed', () => { pickerWin = null; });   // закрыли без выбора — браузер не открываем
+  pickerWin.loadFile(path.join(__dirname, 'ui', 'picker.html'));
+}
+
+function pickerState() {
+  return {
+    palette: palette(),
+    show: profiles.picker,
+    last: ACTIVE_PROFILE,
+    canAdd: profiles.list.length < MAX_PROFILES,
+    list: profiles.list.map(p => ({ id: p.id, ...profileBadge(p), isDefault: p.id === DEFAULT_PROFILE })),
+  };
+}
+
+/** Открыть браузер в выбранном профиле. Последний профиль открывается сразу, другой — перезапуском. */
+function pickProfile(id, then) {
+  if (!pickerWin || !profiles.list.some(p => p.id === id)) return false;
+  if (id !== ACTIVE_PROFILE) {
+    profiles.current = id;
+    saveProfiles();
+    const keep = process.argv.slice(1).filter(a => !/^https?:\/\//i.test(a) && !a.startsWith(PROFILE_ARG));
+    app.relaunch({ args: [...keep, `${PROFILE_ARG}${id}`] });
+    app.quit();
+    return true;
+  }
+  const urls = pickerUrls.splice(0);
   createMainWindow();
+  for (const u of urls) createTab(u);
+  if (then) then();
+  const old = pickerWin;
+  pickerWin = null;
+  old.destroy();
+  win.focus();
+  return true;
+}
+
+function setPickerShown(on) {
+  profiles.picker = !!on;
+  saveProfiles();
+  const st = profilesState();
+  tabs.filter(t => !t.pendingUrl && !t.wc.isDestroyed() && isProfilesUrl(t.wc.getURL()))
+    .forEach(t => t.wc.send('profiles:changed', st));
+  return profiles.picker;
+}
+
+const fromPicker = e => !!pickerWin && e.sender === pickerWin.webContents;
+ipcMain.handle('picker:get', e => (fromPicker(e) ? pickerState() : null));
+ipcMain.handle('picker:pick', (e, id) => (fromPicker(e) ? pickProfile(String(id)) : false));
+ipcMain.handle('picker:show', (e, on) => (fromPicker(e) ? setPickerShown(on) : null));
+ipcMain.handle('picker:add', e => (fromPicker(e) && profiles.list.length < MAX_PROFILES
+  ? pickProfile(ACTIVE_PROFILE, () => openProfilesPage('#new')) : false));
+
+/** Браузер перезапускает сам себя — следующий запуск без окна выбора профиля. */
+function markSelfRelaunch() {
+  profiles.skipPickerUntil = Date.now() + 2 * 60000;
+  saveProfiles();
 }
 
 function createMainWindow() {
@@ -712,7 +811,7 @@ function wireTab(tab) {
     if (settings.cookieReject === false || !/^https?:/i.test(wc.getURL())) return;
     wc.executeJavaScriptInIsolatedWorld(1001, [{ code: COOKIE_SCRIPT }]).catch(() => {});
   });
-  wc.on('did-stop-loading', () => { tab.loading = false; sendState(); checkReaderable(tab); checkPageLanguage(tab); applyDark(tab, true); setTimeout(() => checkVideo(tab), 800); });
+  wc.on('did-stop-loading', () => { tab.loading = false; sendState(); checkReaderable(tab); checkPageLanguage(tab); applyDark(tab, true); setTimeout(() => checkVideo(tab), 800); checkGoogleBlock(tab); });
   // Уходим на другую страницу — чтение вслух прежней страницы останавливается
   wc.on('did-start-navigation', (details, ...rest) => {
     const inPage = typeof details === 'object' && details ? details.isSameDocument : rest[1];
@@ -727,6 +826,7 @@ function wireTab(tab) {
     tab.pageLang = '';
     tab.hasVideo = false;
     tab.lastPageUrl = url;
+    setGoogleBlock(tab, false);
     if (!url.startsWith('data:')) {
       tab.errorUrl = null;
       tab.favicon = null;
@@ -738,13 +838,14 @@ function wireTab(tab) {
   wc.on('did-navigate-in-page', (_e, url, isMainFrame) => {
     if (!isMainFrame) return;
     // Сайт сменил статью без перезагрузки (адрес изменился не только после #) — выходим из режима чтения
-    const page = u => String(u || '').split('#')[0];
-    if (page(url) !== page(tab.lastPageUrl)) {
+    if (readerPage(url) !== readerPage(tab.lastPageUrl)) {
       setTimeout(() => checkVideo(tab), 1500);
       if (tab.reader) closeReader(tab);
       if (tab.speaking) stopSpeak(tab);
       tab.readerable = false;
       setTimeout(() => checkReaderable(tab), 1200);
+      setGoogleBlock(tab, false);
+      setTimeout(() => checkGoogleBlock(tab), 1200);
     }
     tab.lastPageUrl = url;
     sendState();
@@ -776,6 +877,8 @@ function wireTab(tab) {
     return { action: 'deny' };
   });
 
+  // Окно входа, открытое сайтом (OAuth): если Google откажет в нём, предлагаем другой браузер
+  wc.on('did-create-window', child => watchLoginPopup(child, tab));
   wc.on('context-menu', (_e, params) => showContextMenu(tab, params));
   // Щелчок по второй странице параллельного просмотра делает её текущей (адресная строка — для неё)
   wc.on('focus', () => { if (tab.id !== activeId && splitShown() && splitPartner(tab.id)?.id === activeId) activateTab(tab.id); });
@@ -989,7 +1092,7 @@ function applyCursor(wc) {
   cursorKeys.delete(wc);
   if (old) wc.removeInsertedCSS(old).catch(() => {});
   // Панель браузера и его собственные страницы получают упрощённые правила (см. cursors.js)
-  const own = wc === chrome?.webContents || isStartUrl(wc.getURL()) || isStyleUrl(wc.getURL()) || isDownloadsUrl(wc.getURL()) || isProfilesUrl(wc.getURL());
+  const own = wc === chrome?.webContents || wc === pickerWin?.webContents || isStartUrl(wc.getURL()) || isStyleUrl(wc.getURL()) || isDownloadsUrl(wc.getURL()) || isProfilesUrl(wc.getURL());
   const css = cursors.css(cursorChoice(), { ui: own });
   if (!css) return;
   wc.insertCSS(css, { cssOrigin: 'user' })
@@ -1060,7 +1163,8 @@ function resetChromeCursor() {
 function layout() {
   if (!win) return;
   const { width, height } = win.getContentBounds();
-  const top = fullscreen ? 0 : CHROME_HEIGHT - (toolbar.bookmarksBar ? 0 : BOOKMARKS_HEIGHT) + (findOpen ? FIND_HEIGHT : 0);
+  const top = fullscreen ? 0 : CHROME_HEIGHT - (toolbar.bookmarksBar ? 0 : BOOKMARKS_HEIGHT) + (findOpen ? FIND_HEIGHT : 0)
+    + (activeTab()?.googleBlock ? NOTICE_HEIGHT : 0);
   const h = Math.max(0, height - top);
   chrome.setVisible(!fullscreen);
   chrome.setBounds({ x: 0, y: 0, width, height: top });
@@ -1317,6 +1421,7 @@ function sendState() {
     translated: !!t && !t.pendingUrl && isTranslatedUrl(t.wc.getURL()),
     translatable: !!t && canTranslate(t) && (isTranslatedUrl(t.wc.getURL()) || foreignLang(t.pageLang)),
     muted: !!t && !t.wc.isDestroyed() && t.wc.isAudioMuted(),
+    googleBlock: !!t?.googleBlock,
     activeId,
     url,
     secure: url.startsWith('https://'),
@@ -1379,6 +1484,62 @@ function zoom(tab, step) {
   if (step < 0) next = [...ZOOM_STEPS].reverse().find(z => z < cur - 0.001) ?? ZOOM_STEPS[0];
   tab.wc.setZoomFactor(next);
   sendState();
+}
+
+// ───────────────────────────── Открыть в другом браузере ─────────────────────────────
+// Страница уходит в браузер, выбранный в Windows по умолчанию. Google не пускает в аккаунт из
+// встроенных браузеров — на его странице отказа появляется полоса с этой кнопкой.
+// Проверку Google мы не обходим и браузер под Chrome не маскируем.
+
+function setGoogleBlock(tab, on) {
+  if (!tab || !!tab.googleBlock === !!on) return;
+  tab.googleBlock = !!on;
+  if (tab.id === activeId) { layout(); sendState(); }
+}
+
+async function checkGoogleBlock(tab) {
+  if (!tab || tab.pendingUrl || tab.wc.isDestroyed()) return;
+  const url = tab.wc.getURL();
+  const blocked = await external.detectGoogleBlock(tab.wc);
+  if (!tab.wc.isDestroyed() && tab.wc.getURL() === url) setGoogleBlock(tab, blocked);
+}
+
+/** Адрес, который откроется в другом браузере: со страницы отказа Google — сайт, куда шли; иначе — текущий. */
+function elsewhereUrl(tab) {
+  if (!tab) return null;
+  if (tab.googleBlock && !tab.pendingUrl && !tab.wc.isDestroyed()) return external.blockTarget(tab.wc);
+  const u = displayUrl(tab);
+  return external.isWeb(u) ? u : null;
+}
+
+const canOpenElsewhere = tab => !!elsewhereUrl(tab);
+
+function openElsewhere(tab) {
+  const url = elsewhereUrl(tab);
+  if (url) external.openInOtherBrowser(url);
+}
+
+/** Окно входа, которое открыл сайт: если Google откажет в нём, спрашиваем, открыть ли сайт в другом браузере. */
+function watchLoginPopup(child, openerTab) {
+  let asked = false;
+  child.webContents.on('did-stop-loading', async () => {
+    if (asked || child.isDestroyed()) return;
+    if (!(await external.detectGoogleBlock(child.webContents))) return;
+    asked = true;
+    const opener = openerTab && !openerTab.wc.isDestroyed() ? openerTab.wc.getURL() : null;
+    const target = external.blockTarget(child.webContents, opener);
+    const { response } = await dialog.showMessageBox(child, {
+      type: 'info',
+      title: 'Вход через Google',
+      message: 'Google не пускает в аккаунт из Glassbrowser',
+      detail: 'Google разрешает вход только в обычных браузерах вроде Chrome, Edge или Firefox. '
+        + `Откройте сайт в другом браузере и войдите там.\n\n${target}`,
+      buttons: ['Открыть в другом браузере', 'Закрыть'],
+      defaultId: 0, cancelId: 1, noLink: true,
+    }).catch(() => ({ response: 1 }));
+    if (response === 0) external.openInOtherBrowser(target);
+    if (!child.isDestroyed()) child.close();
+  });
 }
 
 // ───────────────────────────── Поиск по странице ─────────────────────────────
@@ -1588,6 +1749,7 @@ function profilesState() {
   return {
     palette: palette(),
     max: MAX_PROFILES,
+    picker: profiles.picker,
     colors: PROFILE_COLORS.map(([id, name, hex]) => ({ id, name, hex })),
     list: profiles.list.map(p => ({
       id: p.id, name: p.name, color: p.color, ...profileBadge(p),
@@ -1631,7 +1793,7 @@ async function switchProfile(id) {
   if (tabs.some(t => t.incognito)
     && !(await confirm('Закрыть вкладки инкогнито?', 'Браузер перезапустится в другом профиле, и вкладки инкогнито закроются.'))) return false;
   profiles.current = id;
-  saveProfiles();
+  markSelfRelaunch();
   saveAll();
   if (updater && updateState.state === 'ready') {   // обновление уже скачано: ставим его и открываемся в новом профиле
     setImmediate(() => updater.quitAndInstall(false, true));
@@ -1781,6 +1943,7 @@ ipcMain.handle('profiles:add', (e, name, color, open) => {
 });
 ipcMain.handle('profiles:update', (e, id, name, color) => (fromProfilesPage(e) ? updateProfile(String(id), name, String(color)) : false));
 ipcMain.handle('profiles:delete', (e, id) => (fromProfilesPage(e) ? deleteProfile(String(id)) : false));
+ipcMain.handle('profiles:set-picker', (e, on) => (fromProfilesPage(e) ? setPickerShown(on) : null));
 
 // ───────────────────────────── Меню ─────────────────────────────
 
@@ -1823,6 +1986,7 @@ function mainMenuTemplate() {
     },
     { label: 'QR-код страницы', enabled: !!activeTab() && isWebPage(displayUrl(activeTab())), click: () => showQr(activeTab()) },
     { label: 'Установить как приложение…', enabled: !!t && !t.pendingUrl && !t.incognito && isWebPage(t.wc.getURL()), click: () => installActivePage() },
+    { label: 'Открыть в другом браузере', enabled: canOpenElsewhere(t), click: () => openElsewhere(activeTab()) },
     { label: 'Приложения сайтов', submenu: webapps.menuItems(win) },
     { label: 'Тёмные сайты', type: 'checkbox', accelerator: 'Ctrl+Shift+D', checked: darkSitesOn(), click: toggleDarkSites },
     ...(darkSitesOn() && activeTab() && isWebPage(activeTab().wc.getURL()) ? [{
@@ -1902,8 +2066,8 @@ const READER_SIZES = [14, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 32];
 const READER_BGS = ['auto', 'light', 'sepia', 'dark'];
 // Цвет акцента каждой цветовой темы (светлый и тёмный вариант) — для ссылок и кнопок в режиме чтения
 const READER_ACCENTS = {
-  default: ['#1a73e8', '#8ab4f8'], emerald: ['#188038', '#81c995'], ocean: ['#00838f', '#78d9ec'],
-  sunset: ['#c5511a', '#fcad70'], rose: ['#c2185b', '#f48fb1'], graphite: ['#3c4043', '#c4c7c5'],
+  default: ['#1a73e8', '#8ab4f8'], emerald: ['#0b8043', '#5ee08c'], ocean: ['#00788a', '#4fdcf2'],
+  sunset: ['#c4480a', '#ff9d57'], rose: ['#c8105a', '#ff7fae'], graphite: ['#2a3038', '#d6dce4'],
   aero: ['#1a8fd8', '#5ccbff'],
   newyear: ['#c62828', '#ff7a7a'], miami: ['#d81b78', '#ff4fa3'], summer: ['#e8650a', '#ffb74d'],
   autumn: ['#c4501a', '#ffb26b'], spring: ['#d1477a', '#ff8fb8'], space: ['#5b4cdb', '#a493ff'],
@@ -1913,6 +2077,15 @@ const readerSource = name => { try { return fs.readFileSync(path.join(__dirname,
 const READERABLE_SRC = readerSource('Readability-readerable.js');
 const READER_OPEN_SRC = readerSource('Readability.js') + '\n;\n' + readerSource('reader-view.js');
 const isWebPage = url => /^https?:/i.test(url || '');
+// Google Документ: текст редактор рисует сам, режим чтения берёт его из простого вида документа
+const GOOGLE_DOC_RE = /^https:\/\/docs\.google\.com\/document\/(u\/\d+\/)?d\/[A-Za-z0-9_-]{20,}/;
+const isGoogleDoc = url => GOOGLE_DOC_RE.test(url || '');
+// «Та же ли это страница» для режима чтения: адрес без части после #. У Google Документа —
+// сам документ: редактор сам дописывает в адрес вкладку документа (?tab=…), это не новая страница.
+const readerPage = url => {
+  const m = String(url || '').match(GOOGLE_DOC_RE);
+  return m ? m[0] : String(url || '').split('#')[0];
+};
 
 function readerPrefs() {
   const r = settings.reader || {};
@@ -1936,15 +2109,20 @@ const runInReader = (tab, code, userGesture = false) => (tab.wc.isDestroyed()
 async function checkReaderable(tab) {
   if (tab.pendingUrl || tab.wc.isDestroyed() || !isWebPage(tab.wc.getURL()) || !READERABLE_SRC) return;
   const url = tab.wc.getURL();
+  if (isGoogleDoc(url)) {
+    if (!tab.readerable) { tab.readerable = true; if (tab.id === activeId) sendState(); }
+    return;
+  }
   const code = `(function(){var module;${READERABLE_SRC}\n;return isProbablyReaderable(document,{minContentLength:140,minScore:20});})()`;
   const yes = await runInReader(tab, code);
   if (tab.wc.isDestroyed() || tab.wc.getURL() !== url) return;
   if (tab.readerable !== !!yes) { tab.readerable = !!yes; if (tab.id === activeId) sendState(); }
 }
 
-async function openReader(tab) {
+async function openReader(tab, extra = {}) {
   if (!tab || tab.pendingUrl || tab.wc.isDestroyed() || !isWebPage(tab.wc.getURL()) || tab.reader) return;
-  const code = `(function(){var module;${READER_OPEN_SRC}\n;return window.__glassReader.open(${JSON.stringify(readerOptions())});})()`;
+  const opts = { ...readerOptions(), ...(extra.speakAfter ? { speakAfter: true } : {}) };
+  const code = `(function(){var module;${READER_OPEN_SRC}\n;return window.__glassReader.open(${JSON.stringify(opts)});})()`;
   const res = await runInReader(tab, code);
   tab.reader = !!(res && res.ok);
   if (tab.reader) tab.wc.focus();
@@ -2205,6 +2383,8 @@ function speakOptions() {
 
 async function startSpeak(tab = activeTab()) {
   if (!tab || tab.pendingUrl || tab.wc.isDestroyed() || !isWebPage(tab.wc.getURL()) || !SPEAK_SRC) return;
+  // Google Документ читается вслух из режима чтения: сначала открываем его, он сам попросит начать чтение
+  if (isGoogleDoc(tab.wc.getURL()) && !tab.reader) { openReader(tab, { speakAfter: true }); return; }
   // Голос можно включить только «по нажатию» — для страницы это нажатие пользователя
   const code = `(function(){${SPEAK_SRC}\n;return window.__glassSpeak.start(${JSON.stringify(speakOptions())});})()`;
   const res = await runInReader(tab, code, true);
@@ -2550,6 +2730,7 @@ function checkForUpdates(manual) {
 function installUpdate() {
   if (!updater || updateState.state !== 'ready') return;
   saveAll();
+  markSelfRelaunch();
   setImmediate(() => updater.quitAndInstall(false, true));   // установить и сразу запустить новую версию
 }
 
@@ -2577,6 +2758,7 @@ function showContextMenu(tab, p) {
       { label: 'Открыть ссылку в новой вкладке', click: () => createTab(p.linkURL, { activate: false, index: nextIndex() }) },
       { label: 'Открыть ссылку рядом', click: () => openLinkBeside(tab, p.linkURL) },
       { label: 'Копировать адрес ссылки', click: () => clipboard.writeText(p.linkURL) },
+      { label: 'Открыть ссылку в другом браузере', enabled: external.isWeb(p.linkURL), click: () => external.openInOtherBrowser(p.linkURL) },
     );
     sep();
   }
@@ -2629,6 +2811,7 @@ function showContextMenu(tab, p) {
       { label: 'QR-код страницы', enabled: isWebPage(displayUrl(tab)), click: () => showQr(tab) },
       { label: tab.speaking ? 'Остановить чтение вслух' : 'Читать вслух', enabled: isWebPage(wc.getURL()), click: () => toggleSpeak(tab) },
       { label: 'Установить как приложение…', enabled: !tab.incognito && isWebPage(wc.getURL()), click: () => installActivePage(tab) },
+      { label: 'Открыть в другом браузере', enabled: canOpenElsewhere(tab), click: () => openElsewhere(tab) },
     );
     sep();
   }
@@ -2734,6 +2917,8 @@ const commands = {
   profileMenu: (x, y) => popup(profileMenuItems(), x, y),
   profileIcon: dataUrl => setProfileOverlay(dataUrl),
   toolbarMenu: (x, y) => popup(toolbarMenuItems(), x, y),
+  openElsewhere: () => openElsewhere(activeTab()),
+  hideGoogleBlock: () => setGoogleBlock(activeTab(), false),
 
   openBookmark: (i, inNewTab) => {
     const b = bookmarks[i];
@@ -2787,6 +2972,7 @@ const commands = {
       ...(tab.groupId ? [{ label: 'Убрать из группы', click: () => leaveGroup(tab) }] : []),
       { label: muted ? 'Включить звук вкладки' : 'Выключить звук вкладки', click: () => toggleMute(tab) },
       { label: 'QR-код страницы', enabled: isWebPage(displayUrl(tab)), click: () => showQr(tab) },
+      { label: 'Открыть в другом браузере', enabled: canOpenElsewhere(tab), click: () => openElsewhere(tab) },
       { type: 'separator' },
       ...(splitPartner(tab.id) ? [
         { label: 'Поменять страницы местами', click: swapSplit },
@@ -2887,10 +3073,14 @@ async function ratesFromNationalBank() {
   return { source: `Нацбанк РК${date ? ', ' + String(date).trim().slice(0, 16) : ''}`, rates };
 }
 
+const FALLBACK_CURRENCIES = ['USD', 'EUR', 'RUB', 'CNY', 'KGS', 'UZS', 'TJS', 'TRY', 'GBP', 'AED', 'CHF', 'JPY', 'KRW',
+  'BYN', 'UAH', 'AZN', 'AMD', 'GEL', 'MDL', 'INR', 'CAD', 'AUD', 'HKD', 'SGD', 'THB', 'MYR', 'SAR', 'KWD', 'QAR', 'PLN',
+  'CZK', 'SEK', 'NOK', 'DKK', 'HUF', 'BRL', 'MXN', 'ZAR', 'IRR'];
 async function ratesFromOpenApi() {
   const json = JSON.parse(await fetchText('https://open.er-api.com/v6/latest/KZT'));
   const rates = {};
-  for (const code of ['USD', 'EUR', 'RUB', 'CNY']) {
+  // Те же валюты, что публикует Нацбанк, чтобы выбранные на начальной странице не пропадали
+  for (const code of FALLBACK_CURRENCIES) {
     if (json.rates?.[code]) rates[code] = { value: 1 / json.rates[code], change: null };
   }
   if (!rates.USD) throw new Error('no data');

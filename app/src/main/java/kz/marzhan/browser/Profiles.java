@@ -107,6 +107,20 @@ final class Profiles {
         prefs(c).edit().putString("current", id).commit();   // commit: сразу после этого окно пересоздаётся
     }
 
+    /** Показывать ли окно выбора профиля при запуске (по умолчанию — да). */
+    static boolean pickerOn(Context c) {
+        return prefs(c).getBoolean("picker", true);
+    }
+
+    static void setPickerOn(Context c, boolean on) {
+        prefs(c).edit().putBoolean("picker", on).apply();
+    }
+
+    /** Окно выбора нужно, когда профилей два и больше и галочка «Показывать при запуске» включена. */
+    static boolean pickerNeeded(Context c) {
+        return supported() && pickerOn(c) && list(c).size() > 1;
+    }
+
     /** Имя файла настроек для открытого профиля: у основного — прежнее. */
     static String prefsName(Context c, String base) {
         String id = current(c);

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'">
+  <title>Glassbrowser — выбор профиля</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="style-page.css">
+  <link rel="stylesheet" href="picker.css">
+</head>
+<body>
+  <div class="pk">
+    <img class="pk-logo" src="icon.png" alt="">
+    <h1>Кто пользуется Glassbrowser?</h1>
+    <p class="pk-lead">У каждого профиля свои входы на сайты, закладки, история и вкладки.</p>
+    <div id="cards" class="pk-cards" role="list"></div>
+    <label class="pk-check">
+      <input type="checkbox" id="show">
+      <span>Показывать при запуске</span>
+    </label>
+    <p class="pk-note">Без этого окна браузер открывается в последнем профиле. Включить снова можно на странице «Профили».</p>
+  </div>
+  <script src="picker.js"></script>
+</body>
+</html>
