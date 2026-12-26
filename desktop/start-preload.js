@@ -41,6 +41,7 @@ if (location.protocol === 'file:' && /\/ui\/profiles\.html$/.test(location.pathn
     add: (name, color, open) => ipcRenderer.invoke('profiles:add', name, color, open),
     update: (id, name, color) => ipcRenderer.invoke('profiles:update', id, name, color),
     remove: id => ipcRenderer.invoke('profiles:delete', id),
+    setPicker: on => ipcRenderer.invoke('profiles:set-picker', on),
     onChange: handler => ipcRenderer.on('profiles:changed', (_e, state) => handler(state)),
     onNew: handler => ipcRenderer.on('profiles:new', () => handler()),
   });

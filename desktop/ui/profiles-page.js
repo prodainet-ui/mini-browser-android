@@ -87,6 +87,7 @@ function render() {
     row.append(actions);
     box.append(row);
   }
+  $('picker').checked = state.picker !== false;
   const full = state.list.length >= state.max;
   $('new-form').hidden = full;
   $('new-limit').hidden = !full;
@@ -118,6 +119,10 @@ function apply(s) {
 
 $('new-form').addEventListener('submit', e => { e.preventDefault(); create(true); });
 $('new-only').addEventListener('click', () => create(false));
+$('picker').addEventListener('change', async e => {
+  const on = await api.setPicker(e.target.checked);
+  if (on != null) e.target.checked = on;
+});
 api.onChange(apply);
 api.onNew(focusNew);
 api.get().then(s => { apply(s); if (location.hash === '#new') focusNew(); });

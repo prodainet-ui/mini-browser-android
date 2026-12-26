@@ -150,6 +150,7 @@ public class MainActivity extends Activity {
     private Store store;
     private Updater updater;
     private boolean switchingProfile;   // окно пересоздаётся в другом профиле: вкладки уже сохранены
+    private boolean picking;            // при запуске показано окно выбора профиля, вкладки ещё не созданы
     private String webProfile;          // профиль WebView открытого профиля браузера (null — основной)
     private final java.util.Set<String> toolbarHidden = new java.util.HashSet<>();
 
@@ -198,6 +199,7 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        if (picking) { showStartPicker(); return; }   // повернули экран: карточки перестраиваются
         if (splitShown() && pipTab == null) showPages();   // повернули экран: страницы встают рядом или одна над другой
         if (!"system".equals(Store.theme(this))) return;
         boolean dark = (newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
@@ -419,6 +421,15 @@ public class MainActivity extends Activity {
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bar));
         setContentView(R.layout.activity_main);
         applyThemeColors();
+        // Запуск со значка, профилей два и больше — сначала окно выбора профиля, как в Chrome.
+        // Ссылки из других приложений, сайты-приложения и пересоздание окна открываются сразу.
+        Intent start = getIntent();
+        if (savedInstanceState == null && start != null && Intent.ACTION_MAIN.equals(start.getAction())
+                && start.getData() == null && Profiles.pickerNeeded(this)) {
+            picking = true;
+            showStartPicker();
+            return;
+        }
         Profiles.emptyTrash(this);       // до создания вкладок: стираем профили, которые не удалось удалить сразу
         webProfile = Profiles.webProfile(this);
         store = new Store(this);
@@ -566,6 +577,7 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (picking) return;   // ссылка откроется в выбранном профиле
         handleIntent(intent);
     }
 
@@ -598,7 +610,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        if (!switchingProfile) saveState();
+        if (!switchingProfile && !picking) saveState();
     }
 
     /** Сохраняет вкладки, группы и закладки открытого профиля. */
@@ -2203,6 +2215,144 @@ public class MainActivity extends Activity {
         return av;
     }
 
+    // ───── Выбор профиля при запуске: карточки профилей во весь экран ─────
+
+    private void showStartPicker() {
+        List<Profiles.Profile> list = Profiles.list(this);
+        String last = Profiles.current(this);
+        int text = themeColor(R.attr.gbText), muted = themeColor(R.attr.gbMuted), accent = themeColor(R.attr.gbAccent);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setGravity(Gravity.CENTER_HORIZONTAL);
+        page.setPadding(dp(20), dp(48), dp(20), dp(32));
+
+        android.widget.ImageView logo = new android.widget.ImageView(this);
+        logo.setImageResource(R.mipmap.ic_launcher);
+        page.addView(logo, new LinearLayout.LayoutParams(dp(56), dp(56)));
+        TextView title = new TextView(this);
+        title.setText("Кто пользуется Glassbrowser?");
+        title.setTextSize(22);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(text);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, dp(14), 0, dp(6));
+        page.addView(title);
+        TextView lead = new TextView(this);
+        lead.setText("У каждого профиля свои входы на сайты, закладки, история и вкладки.");
+        lead.setTextColor(muted);
+        lead.setGravity(Gravity.CENTER);
+        lead.setPadding(0, 0, 0, dp(22));
+        page.addView(lead);
+
+        // Карточки по 2–4 в ряд, в зависимости от ширины экрана
+        int widthDp = getResources().getConfiguration().screenWidthDp;
+        int cols = Math.max(2, Math.min(4, (widthDp - 40) / 150));
+        android.widget.GridLayout grid = new android.widget.GridLayout(this);
+        grid.setColumnCount(cols);
+        View focus = null;
+        for (Profiles.Profile p : list) {
+            boolean isLast = p.id.equals(last);
+            View card = pickerCard(profileAvatar(p, 64), p.name, isLast ? "Последний" : "", isLast, text, muted, accent);
+            card.setContentDescription("Открыть профиль " + p.name);
+            card.setOnClickListener(v -> pickStartProfile(p.id));
+            if (isLast) focus = card;
+            grid.addView(card, pickerCell());
+        }
+        if (list.size() < Profiles.MAX) {
+            TextView plus = new TextView(this);
+            plus.setText("+");
+            plus.setTextSize(30);
+            plus.setTextColor(accent);
+            plus.setGravity(Gravity.CENTER);
+            GradientDrawable pb = new GradientDrawable();
+            pb.setShape(GradientDrawable.OVAL);
+            pb.setColor((accent & 0x00FFFFFF) | 0x22000000);
+            plus.setBackground(pb);
+            plus.setLayoutParams(new LinearLayout.LayoutParams(dp(64), dp(64)));
+            View add = pickerCard(plus, "Добавить", "Новый профиль", false, text, muted, accent);
+            add.setContentDescription("Добавить профиль");
+            add.setOnClickListener(v -> editProfile(null));
+            grid.addView(add, pickerCell());
+        }
+        page.addView(grid);
+
+        android.widget.CheckBox show = new android.widget.CheckBox(this);
+        show.setText("Показывать при запуске");
+        show.setTextColor(text);
+        show.setButtonTintList(ColorStateList.valueOf(accent));
+        show.setChecked(Profiles.pickerOn(this));
+        show.setOnCheckedChangeListener((v, on) -> Profiles.setPickerOn(this, on));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(20);
+        page.addView(show, clp);
+        TextView note = new TextView(this);
+        note.setText("Без этого окна браузер открывается в последнем профиле. Включить снова можно в меню «Профиль».");
+        note.setTextSize(12);
+        note.setTextColor(muted);
+        note.setGravity(Gravity.CENTER);
+        note.setPadding(0, dp(6), 0, 0);
+        page.addView(note);
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        scroll.setBackgroundColor(themeColor(R.attr.gbBar));
+        FrameLayout center = new FrameLayout(this);
+        center.addView(page, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
+        scroll.addView(center);
+        setContentView(scroll);
+        if (focus != null) focus.requestFocus();
+    }
+
+    private android.widget.GridLayout.LayoutParams pickerCell() {
+        android.widget.GridLayout.LayoutParams lp = new android.widget.GridLayout.LayoutParams(
+                android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f),
+                android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED));
+        lp.width = 0;
+        lp.setMargins(dp(6), dp(6), dp(6), dp(6));
+        return lp;
+    }
+
+    private View pickerCard(View avatar, String name, String sub, boolean highlight, int text, int muted, int accent) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setPadding(dp(8), dp(16), dp(8), dp(12));
+        card.setFocusable(true);
+        card.setClickable(true);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(14));
+        bg.setColor((text & 0x00FFFFFF) | 0x0A000000);
+        bg.setStroke(dp(highlight ? 2 : 1), highlight ? accent : (muted & 0x00FFFFFF) | 0x55000000);
+        card.setBackground(new android.graphics.drawable.RippleDrawable(
+                ColorStateList.valueOf((accent & 0x00FFFFFF) | 0x33000000), bg, null));
+        card.addView(avatar);
+        TextView n = new TextView(this);
+        n.setText(name);
+        n.setTextSize(15);
+        n.setTypeface(Typeface.DEFAULT_BOLD);
+        n.setTextColor(text);
+        n.setSingleLine(true);
+        n.setEllipsize(TextUtils.TruncateAt.END);
+        n.setGravity(Gravity.CENTER);
+        n.setPadding(0, dp(10), 0, dp(2));
+        card.addView(n, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView s = new TextView(this);
+        s.setText(sub);
+        s.setTextSize(12);
+        s.setTextColor(highlight ? accent : muted);
+        s.setGravity(Gravity.CENTER);
+        s.setSingleLine(true);
+        card.addView(s, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return card;
+    }
+
+    /** Выбрали профиль при запуске: окно пересоздаётся уже в нём (вкладки ещё не открывались, сохранять нечего). */
+    private void pickStartProfile(String id) {
+        if (Profiles.find(Profiles.list(this), id) == null) return;
+        Profiles.setCurrent(this, id);
+        recreate();   // picking остаётся true до пересоздания, чтобы onPause не стёр вкладки профиля
+    }
+
     private void showProfiles() {
         if (!Profiles.supported()) {
             new AlertDialog.Builder(this).setTitle("Профили")
@@ -2259,6 +2409,24 @@ public class MainActivity extends Activity {
             });
             row.setOnLongClickListener(v -> { profileActions(p, isCurrent, dialog[0]); return true; });
             box.addView(row);
+        }
+        if (!picking) {
+            android.widget.CheckBox show = new android.widget.CheckBox(this);
+            show.setText("Показывать выбор профиля при запуске");
+            show.setTextColor(getColor(R.color.text));
+            show.setButtonTintList(ColorStateList.valueOf(themeColor(R.attr.gbAccent)));
+            show.setChecked(Profiles.pickerOn(this));
+            show.setPadding(dp(8), dp(8), dp(8), dp(8));
+            show.setOnCheckedChangeListener((v, on) -> Profiles.setPickerOn(this, on));
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            slp.setMargins(dp(8), dp(8), dp(8), 0);
+            box.addView(show, slp);
+            TextView showNote = new TextView(this);
+            showNote.setText("Окно с профилями появляется, когда профилей два и больше. Без него браузер открывается в последнем профиле.");
+            showNote.setTextSize(12);
+            showNote.setTextColor(getColor(R.color.muted));
+            showNote.setPadding(dp(16), 0, dp(16), dp(8));
+            box.addView(showNote);
         }
         ScrollView scroll = new ScrollView(this);
         scroll.addView(box);
@@ -2349,7 +2517,10 @@ public class MainActivity extends Activity {
             String id = Profiles.add(this, name, color[0]);
             if (id == null) { toast("Больше профилей добавить нельзя"); return; }
             if (v == d.getButton(AlertDialog.BUTTON_POSITIVE)) switchProfile(id);
-            else toast("Профиль «" + name + "» создан");
+            else {
+                toast("Профиль «" + name + "» создан");
+                if (picking) showStartPicker();
+            }
         };
         d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(done);
         if (p == null) d.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(done);
@@ -2378,6 +2549,7 @@ public class MainActivity extends Activity {
 
     /** Открывает другой профиль: сохраняет вкладки этого и пересоздаёт окно. */
     private void switchProfile(String id) {
+        if (picking) { pickStartProfile(id); return; }
         boolean incog = false;
         for (Tab t : tabs) incog |= t.incognito;
         Runnable go = () -> {
@@ -3511,6 +3683,7 @@ public class MainActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
+        if (picking) { super.onBackPressed(); return; }
         if (customView != null) { exitFullscreen(); return; }
         if (tabsOverlay.getVisibility() == View.VISIBLE) { hideTabs(); return; }
         if (findBar.getVisibility() == View.VISIBLE) { closeFind(); return; }
