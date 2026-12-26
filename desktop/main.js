@@ -11,6 +11,7 @@ const { pathToFileURL } = require('url');
 const cursors = require('./cursors');
 const qr = require('./qr');
 const webapps = require('./webapps');
+const external = require('./external');
 
 const APP_NAME = 'Glassbrowser';
 // Тестовая версия «в разработке»: номер вида 2.1.0-beta.1. Обычная версия (2.1.0) снимает метку.
@@ -37,6 +38,7 @@ const SEARCH = 'https://www.google.com/search?q=';
 const CHROME_HEIGHT = 112;   // полоса вкладок 38 + адресная строка 44 + закладки 30
 const BOOKMARKS_HEIGHT = 30;
 const FIND_HEIGHT = 40;
+const NOTICE_HEIGHT = 40;   // полоса «Google не пускает в аккаунт из этого браузера»
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 
 // Убираем «Electron» из User-Agent — некоторые сайты иначе считают браузер устаревшим.
@@ -712,7 +714,7 @@ function wireTab(tab) {
     if (settings.cookieReject === false || !/^https?:/i.test(wc.getURL())) return;
     wc.executeJavaScriptInIsolatedWorld(1001, [{ code: COOKIE_SCRIPT }]).catch(() => {});
   });
-  wc.on('did-stop-loading', () => { tab.loading = false; sendState(); checkReaderable(tab); checkPageLanguage(tab); applyDark(tab, true); setTimeout(() => checkVideo(tab), 800); });
+  wc.on('did-stop-loading', () => { tab.loading = false; sendState(); checkReaderable(tab); checkPageLanguage(tab); applyDark(tab, true); setTimeout(() => checkVideo(tab), 800); checkGoogleBlock(tab); });
   // Уходим на другую страницу — чтение вслух прежней страницы останавливается
   wc.on('did-start-navigation', (details, ...rest) => {
     const inPage = typeof details === 'object' && details ? details.isSameDocument : rest[1];
@@ -727,6 +729,7 @@ function wireTab(tab) {
     tab.pageLang = '';
     tab.hasVideo = false;
     tab.lastPageUrl = url;
+    setGoogleBlock(tab, false);
     if (!url.startsWith('data:')) {
       tab.errorUrl = null;
       tab.favicon = null;
@@ -745,6 +748,8 @@ function wireTab(tab) {
       if (tab.speaking) stopSpeak(tab);
       tab.readerable = false;
       setTimeout(() => checkReaderable(tab), 1200);
+      setGoogleBlock(tab, false);
+      setTimeout(() => checkGoogleBlock(tab), 1200);
     }
     tab.lastPageUrl = url;
     sendState();
@@ -776,6 +781,8 @@ function wireTab(tab) {
     return { action: 'deny' };
   });
 
+  // Окно входа, открытое сайтом (OAuth): если Google откажет в нём, предлагаем другой браузер
+  wc.on('did-create-window', child => watchLoginPopup(child, tab));
   wc.on('context-menu', (_e, params) => showContextMenu(tab, params));
   // Щелчок по второй странице параллельного просмотра делает её текущей (адресная строка — для неё)
   wc.on('focus', () => { if (tab.id !== activeId && splitShown() && splitPartner(tab.id)?.id === activeId) activateTab(tab.id); });
@@ -1060,7 +1067,8 @@ function resetChromeCursor() {
 function layout() {
   if (!win) return;
   const { width, height } = win.getContentBounds();
-  const top = fullscreen ? 0 : CHROME_HEIGHT - (toolbar.bookmarksBar ? 0 : BOOKMARKS_HEIGHT) + (findOpen ? FIND_HEIGHT : 0);
+  const top = fullscreen ? 0 : CHROME_HEIGHT - (toolbar.bookmarksBar ? 0 : BOOKMARKS_HEIGHT) + (findOpen ? FIND_HEIGHT : 0)
+    + (activeTab()?.googleBlock ? NOTICE_HEIGHT : 0);
   const h = Math.max(0, height - top);
   chrome.setVisible(!fullscreen);
   chrome.setBounds({ x: 0, y: 0, width, height: top });
@@ -1317,6 +1325,7 @@ function sendState() {
     translated: !!t && !t.pendingUrl && isTranslatedUrl(t.wc.getURL()),
     translatable: !!t && canTranslate(t) && (isTranslatedUrl(t.wc.getURL()) || foreignLang(t.pageLang)),
     muted: !!t && !t.wc.isDestroyed() && t.wc.isAudioMuted(),
+    googleBlock: !!t?.googleBlock,
     activeId,
     url,
     secure: url.startsWith('https://'),
@@ -1379,6 +1388,62 @@ function zoom(tab, step) {
   if (step < 0) next = [...ZOOM_STEPS].reverse().find(z => z < cur - 0.001) ?? ZOOM_STEPS[0];
   tab.wc.setZoomFactor(next);
   sendState();
+}
+
+// ───────────────────────────── Открыть в другом браузере ─────────────────────────────
+// Страница уходит в браузер, выбранный в Windows по умолчанию. Google не пускает в аккаунт из
+// встроенных браузеров — на его странице отказа появляется полоса с этой кнопкой.
+// Проверку Google мы не обходим и браузер под Chrome не маскируем.
+
+function setGoogleBlock(tab, on) {
+  if (!tab || !!tab.googleBlock === !!on) return;
+  tab.googleBlock = !!on;
+  if (tab.id === activeId) { layout(); sendState(); }
+}
+
+async function checkGoogleBlock(tab) {
+  if (!tab || tab.pendingUrl || tab.wc.isDestroyed()) return;
+  const url = tab.wc.getURL();
+  const blocked = await external.detectGoogleBlock(tab.wc);
+  if (!tab.wc.isDestroyed() && tab.wc.getURL() === url) setGoogleBlock(tab, blocked);
+}
+
+/** Адрес, который откроется в другом браузере: со страницы отказа Google — сайт, куда шли; иначе — текущий. */
+function elsewhereUrl(tab) {
+  if (!tab) return null;
+  if (tab.googleBlock && !tab.pendingUrl && !tab.wc.isDestroyed()) return external.blockTarget(tab.wc);
+  const u = displayUrl(tab);
+  return external.isWeb(u) ? u : null;
+}
+
+const canOpenElsewhere = tab => !!elsewhereUrl(tab);
+
+function openElsewhere(tab) {
+  const url = elsewhereUrl(tab);
+  if (url) external.openInOtherBrowser(url);
+}
+
+/** Окно входа, которое открыл сайт: если Google откажет в нём, спрашиваем, открыть ли сайт в другом браузере. */
+function watchLoginPopup(child, openerTab) {
+  let asked = false;
+  child.webContents.on('did-stop-loading', async () => {
+    if (asked || child.isDestroyed()) return;
+    if (!(await external.detectGoogleBlock(child.webContents))) return;
+    asked = true;
+    const opener = openerTab && !openerTab.wc.isDestroyed() ? openerTab.wc.getURL() : null;
+    const target = external.blockTarget(child.webContents, opener);
+    const { response } = await dialog.showMessageBox(child, {
+      type: 'info',
+      title: 'Вход через Google',
+      message: 'Google не пускает в аккаунт из Glassbrowser',
+      detail: 'Google разрешает вход только в обычных браузерах вроде Chrome, Edge или Firefox. '
+        + `Откройте сайт в другом браузере и войдите там.\n\n${target}`,
+      buttons: ['Открыть в другом браузере', 'Закрыть'],
+      defaultId: 0, cancelId: 1, noLink: true,
+    }).catch(() => ({ response: 1 }));
+    if (response === 0) external.openInOtherBrowser(target);
+    if (!child.isDestroyed()) child.close();
+  });
 }
 
 // ───────────────────────────── Поиск по странице ─────────────────────────────
@@ -1823,6 +1888,7 @@ function mainMenuTemplate() {
     },
     { label: 'QR-код страницы', enabled: !!activeTab() && isWebPage(displayUrl(activeTab())), click: () => showQr(activeTab()) },
     { label: 'Установить как приложение…', enabled: !!t && !t.pendingUrl && !t.incognito && isWebPage(t.wc.getURL()), click: () => installActivePage() },
+    { label: 'Открыть в другом браузере', enabled: canOpenElsewhere(t), click: () => openElsewhere(activeTab()) },
     { label: 'Приложения сайтов', submenu: webapps.menuItems(win) },
     { label: 'Тёмные сайты', type: 'checkbox', accelerator: 'Ctrl+Shift+D', checked: darkSitesOn(), click: toggleDarkSites },
     ...(darkSitesOn() && activeTab() && isWebPage(activeTab().wc.getURL()) ? [{
@@ -2577,6 +2643,7 @@ function showContextMenu(tab, p) {
       { label: 'Открыть ссылку в новой вкладке', click: () => createTab(p.linkURL, { activate: false, index: nextIndex() }) },
       { label: 'Открыть ссылку рядом', click: () => openLinkBeside(tab, p.linkURL) },
       { label: 'Копировать адрес ссылки', click: () => clipboard.writeText(p.linkURL) },
+      { label: 'Открыть ссылку в другом браузере', enabled: external.isWeb(p.linkURL), click: () => external.openInOtherBrowser(p.linkURL) },
     );
     sep();
   }
@@ -2629,6 +2696,7 @@ function showContextMenu(tab, p) {
       { label: 'QR-код страницы', enabled: isWebPage(displayUrl(tab)), click: () => showQr(tab) },
       { label: tab.speaking ? 'Остановить чтение вслух' : 'Читать вслух', enabled: isWebPage(wc.getURL()), click: () => toggleSpeak(tab) },
       { label: 'Установить как приложение…', enabled: !tab.incognito && isWebPage(wc.getURL()), click: () => installActivePage(tab) },
+      { label: 'Открыть в другом браузере', enabled: canOpenElsewhere(tab), click: () => openElsewhere(tab) },
     );
     sep();
   }
@@ -2734,6 +2802,8 @@ const commands = {
   profileMenu: (x, y) => popup(profileMenuItems(), x, y),
   profileIcon: dataUrl => setProfileOverlay(dataUrl),
   toolbarMenu: (x, y) => popup(toolbarMenuItems(), x, y),
+  openElsewhere: () => openElsewhere(activeTab()),
+  hideGoogleBlock: () => setGoogleBlock(activeTab(), false),
 
   openBookmark: (i, inNewTab) => {
     const b = bookmarks[i];
@@ -2787,6 +2857,7 @@ const commands = {
       ...(tab.groupId ? [{ label: 'Убрать из группы', click: () => leaveGroup(tab) }] : []),
       { label: muted ? 'Включить звук вкладки' : 'Выключить звук вкладки', click: () => toggleMute(tab) },
       { label: 'QR-код страницы', enabled: isWebPage(displayUrl(tab)), click: () => showQr(tab) },
+      { label: 'Открыть в другом браузере', enabled: canOpenElsewhere(tab), click: () => openElsewhere(tab) },
       { type: 'separator' },
       ...(splitPartner(tab.id) ? [
         { label: 'Поменять страницы местами', click: swapSplit },

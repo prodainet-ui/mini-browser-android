@@ -149,6 +149,8 @@ function render() {
   speak.classList.toggle('on', !!state.speaking);
   speak.title = state.speaking ? 'Остановить чтение вслух (Ctrl+Shift+U)' : 'Читать вслух (Ctrl+Shift+U)';
 
+  $('noticebar').hidden = !state.googleBlock;
+
   const tr = $('translate');
   tr.hidden = !state.translatable;
   tr.classList.toggle('on', !!state.translated);
@@ -492,6 +494,8 @@ findInput.addEventListener('keydown', e => {
 $('find-next').addEventListener('click', () => findInput.value && api.send('find', findInput.value, true, false));
 $('find-prev').addEventListener('click', () => findInput.value && api.send('find', findInput.value, false, false));
 $('find-close').addEventListener('click', () => api.send('findClose'));
+$('notice-open').addEventListener('click', () => api.send('openElsewhere'));
+$('notice-close').addEventListener('click', () => api.send('hideGoogleBlock'));
 
 renderBookmarks();
 
