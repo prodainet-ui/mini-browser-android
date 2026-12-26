@@ -9,11 +9,11 @@ const THEMES = [['system', 'Как в Windows'], ['light', 'Светлая'], ['
 // Цвета для маленьких превью тем: полоса вкладок, панель, акцент (светлый и тёмный вариант)
 const SWATCH = {
   default: [['#dee1e6', '#ffffff', '#1a73e8'], ['#202124', '#35363a', '#8ab4f8']],
-  emerald: [['#d4e8da', '#f3faf5', '#188038'], ['#18201b', '#26302a', '#81c995']],
-  ocean: [['#d2e7ea', '#f2f9fa', '#00838f'], ['#162024', '#243137', '#78d9ec']],
-  sunset: [['#f3dccf', '#fdf6f2', '#c5511a'], ['#231b17', '#352a24', '#fcad70']],
-  rose: [['#f2d6e1', '#fdf4f7', '#c2185b'], ['#22191d', '#34272d', '#f48fb1']],
-  graphite: [['#d5d7da', '#f6f7f8', '#3c4043'], ['#1b1b1c', '#2d2e30', '#c4c7c5']],
+  emerald: [['#a9dcb9', '#e2f5e7', '#0b8043'], ['#0e2818', '#163a24', '#5ee08c']],
+  ocean: [['#a0d9e3', '#def4f7', '#00788a'], ['#09262f', '#0f3948', '#4fdcf2']],
+  sunset: [['#f7c3a3', '#fdede2', '#c4480a'], ['#2c160a', '#482411', '#ff9d57']],
+  rose: [['#f4b6ce', '#fde9f1', '#c8105a'], ['#2b0e1c', '#48172f', '#ff7fae']],
+  graphite: [['#b8c0ca', '#e7eaee', '#2a3038'], ['#121418', '#2a2f37', '#d6dce4']],
   aero: [['#bfe5f8', '#eef9ff', '#1a8fd8'], ['#0d2a3e', '#12344c', '#5ccbff']],
   newyear: [['#e3eef8', '#ffffff', '#c62828'], ['#0f2139', '#16283f', '#ff7a7a']],
   miami: [['#ffd2e2', '#fff7fa', '#d81b78'], ['#220a44', '#241040', '#ff4fa3']],
@@ -63,6 +63,20 @@ function option(group, id, current, key, build, disabled = false) {
   group.append(b);
 }
 
+const REGULAR_PALETTES = ['default', 'emerald', 'ocean', 'sunset', 'rose', 'graphite'];
+
+function palOption(grid, id, label, current, dark) {
+  option(grid, id, current, 'palette', b => {
+    const [strip, bar, accent] = (SWATCH[id] || SWATCH.default)[dark ? 1 : 0];
+    const prev = el('span', `swatch sw-${id}`);
+    prev.style.setProperty('--sw-strip', strip);
+    prev.style.setProperty('--sw-bar', bar);
+    prev.style.setProperty('--sw-accent', accent);
+    prev.append(el('span', 'sw-tab'), el('span', 'sw-field'), el('span', 'sw-dot'));
+    b.append(prev, el('span', 'label', label));
+  });
+}
+
 function render(s) {
   state = s;
   renderToolbar(s.toolbar, s.profile);
@@ -78,18 +92,19 @@ function render(s) {
     });
   }
 
+  // Две группы: обычные цвета и особые темы (праздники, времена года, Frutiger Aero, Космос).
+  // Всё, чего нет среди обычных, попадает в «Особые» — и будущие темы тоже.
   const pal = $('palette');
   pal.replaceChildren();
-  for (const [id, label] of s.palettes) {
-    option(pal, id, s.palette, 'palette', b => {
-      const [strip, bar, accent] = (SWATCH[id] || SWATCH.default)[dark ? 1 : 0];
-      const prev = el('span', `swatch sw-${id}`);
-      prev.style.setProperty('--sw-strip', strip);
-      prev.style.setProperty('--sw-bar', bar);
-      prev.style.setProperty('--sw-accent', accent);
-      prev.append(el('span', 'sw-tab'), el('span', 'sw-field'), el('span', 'sw-dot'));
-      b.append(prev, el('span', 'label', label));
-    });
+  const groups = [
+    ['Обычные', s.palettes.filter(([id]) => REGULAR_PALETTES.includes(id))],
+    ['Особые', s.palettes.filter(([id]) => !REGULAR_PALETTES.includes(id))],
+  ];
+  for (const [title, list] of groups) {
+    if (!list.length) continue;
+    const grid = el('div', 'grid');
+    pal.append(el('h3', 'pal-group', title), grid);
+    for (const [id, label] of list) palOption(grid, id, label, s.palette, dark);
   }
 
   const ds = $('dark-sites');
