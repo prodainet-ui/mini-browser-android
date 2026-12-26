@@ -210,6 +210,8 @@ public class MainActivity extends Activity {
             "newyear", "miami", "summer", "autumn", "spring", "space"};
     static final String[] PALETTE_NAMES = {"Стандартная", "Изумруд", "Океан", "Закат", "Роза", "Графит", "Frutiger Aero",
             "Новогодний", "Miami city", "Летний", "Осенний", "Весенний", "Космос"};
+    /** Сколько первых палитр — «обычные» (Стандартная … Графит); остальные во вкладке «Стиль» идут под «Особые». */
+    static final int REGULAR_PALETTES = 6;
     static final int[] PALETTE_STYLES = {0, R.style.Palette_Emerald, R.style.Palette_Ocean,
             R.style.Palette_Sunset, R.style.Palette_Rose, R.style.Palette_Graphite, R.style.Palette_Aero,
             R.style.Palette_Newyear, R.style.Palette_Miami, R.style.Palette_Summer,
@@ -286,9 +288,9 @@ public class MainActivity extends Activity {
     static final String[] THEME_IDS = {"system", "light", "dark"};
     static final String[] THEME_NAMES = {"Как в системе", "Светлая", "Тёмная"};
     /** Цвет акцента каждой палитры — для кружков в списке тем (светлый и тёмный вариант). */
-    static final int[] PALETTE_ACCENT_LIGHT = {0xFF1A73E8, 0xFF188038, 0xFF00838F, 0xFFC5511A, 0xFFC2185B, 0xFF3C4043, 0xFF1A8FD8,
+    static final int[] PALETTE_ACCENT_LIGHT = {0xFF1A73E8, 0xFF0B8043, 0xFF00788A, 0xFFC4480A, 0xFFC8105A, 0xFF2A3038, 0xFF1A8FD8,
             0xFFC62828, 0xFFD81B78, 0xFFE8650A, 0xFFC4501A, 0xFFD1477A, 0xFF5B4CDB};
-    static final int[] PALETTE_ACCENT_DARK = {0xFF8AB4F8, 0xFF81C995, 0xFF78D9EC, 0xFFFCAD70, 0xFFF48FB1, 0xFFC4C7C5, 0xFF5CCBFF,
+    static final int[] PALETTE_ACCENT_DARK = {0xFF8AB4F8, 0xFF5EE08C, 0xFF4FDCF2, 0xFFFF9D57, 0xFFFF7FAE, 0xFFD6DCE4, 0xFF5CCBFF,
             0xFFFF7A7A, 0xFFFF4FA3, 0xFFFFB74D, 0xFFFFB26B, 0xFFFF8FB8, 0xFFA493FF};
 
     private void showStyle() {
@@ -314,6 +316,9 @@ public class MainActivity extends Activity {
         RadioGroup palettes = new RadioGroup(this);
         int[] accents = isDark() ? PALETTE_ACCENT_DARK : PALETTE_ACCENT_LIGHT;
         for (int i = 0; i < PALETTE_IDS.length; i++) {
+            // Две группы: обычные цвета (первые REGULAR_PALETTES) и особые темы после них
+            if (i == 0) palettes.addView(styleSubheading("Обычные"));
+            if (i == REGULAR_PALETTES) palettes.addView(styleSubheading("Особые"));
             RadioButton rb = styleOption(PALETTE_NAMES[i], accents[i]);
             palettes.addView(rb);
             if (PALETTE_IDS[i].equals(chosen[1])) rb.setChecked(true);
@@ -348,6 +353,17 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Отмена", null)
                 .show();
+    }
+
+    /** Подзаголовок группы тем внутри «Цветовой темы»: мельче и спокойнее основного заголовка. */
+    private TextView styleSubheading(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setTextColor(themeColor(R.attr.gbMuted));
+        t.setPadding(0, dp(10), 0, dp(2));
+        return t;
     }
 
     private TextView styleHeading(String text) {

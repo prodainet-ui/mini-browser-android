@@ -1901,8 +1901,8 @@ const READER_SIZES = [14, 15, 16, 17, 18, 19, 20, 22, 24, 26, 28, 32];
 const READER_BGS = ['auto', 'light', 'sepia', 'dark'];
 // Цвет акцента каждой цветовой темы (светлый и тёмный вариант) — для ссылок и кнопок в режиме чтения
 const READER_ACCENTS = {
-  default: ['#1a73e8', '#8ab4f8'], emerald: ['#188038', '#81c995'], ocean: ['#00838f', '#78d9ec'],
-  sunset: ['#c5511a', '#fcad70'], rose: ['#c2185b', '#f48fb1'], graphite: ['#3c4043', '#c4c7c5'],
+  default: ['#1a73e8', '#8ab4f8'], emerald: ['#0b8043', '#5ee08c'], ocean: ['#00788a', '#4fdcf2'],
+  sunset: ['#c4480a', '#ff9d57'], rose: ['#c8105a', '#ff7fae'], graphite: ['#2a3038', '#d6dce4'],
   aero: ['#1a8fd8', '#5ccbff'],
   newyear: ['#c62828', '#ff7a7a'], miami: ['#d81b78', '#ff4fa3'], summer: ['#e8650a', '#ffb74d'],
   autumn: ['#c4501a', '#ffb26b'], spring: ['#d1477a', '#ff8fb8'], space: ['#5b4cdb', '#a493ff'],
