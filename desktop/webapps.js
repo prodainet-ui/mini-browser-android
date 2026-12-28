@@ -17,6 +17,7 @@ const ICON_SIZES = [256, 64, 48, 32, 24, 16];
 let ctx = null;            // { readJson, writeJson, openInBrowser, appName, iconPng, cookieScript, errorPage, onChange }
 let list = [];             // [{ id, name, url, icon, png, shortcuts: [], bounds, maximized }]
 const windows = new Map(); // id → BrowserWindow
+const darkState = new Map(); // id → { wc, darkApplied } для «Тёмных сайтов»
 let dialogWin = null;      // окно «Установить как приложение»
 let pending = null;        // данные для этого окна: { url, name, existing, iconPromise, icon }
 
@@ -409,7 +410,14 @@ function wireApp(a, w) {
   const wc = w.webContents;
   const appOrigin = (() => { try { return new URL(a.url).origin; } catch { return ''; } })();
 
+  // «Тёмные сайты» — как во вкладках браузера
+  const dark = { wc, darkApplied: false };
+  darkState.set(a.id, dark);
+  wc.once('destroyed', () => { if (darkState.get(a.id) === dark) darkState.delete(a.id); });
+  wc.on('did-stop-loading', () => ctx.applyDark?.(dark, true));
+  wc.on('did-navigate', () => { dark.darkApplied = false; });
   wc.on('dom-ready', () => {
+    ctx.applyDark?.(dark);
     if (ctx.cookieRejectOn?.() && isWeb(wc.getURL()) && ctx.cookieScript)
       wc.executeJavaScriptInIsolatedWorld(1001, [{ code: ctx.cookieScript }]).catch(() => {});
   });
@@ -524,4 +532,9 @@ function menuItems(parent) {
   }));
 }
 
-module.exports = { init, idFromArgv, open, find, installed, openCount, beginInstall, uninstall, menuItems };
+/** Включили или выключили «Тёмные сайты» в браузере — обновляем открытые окна сайтов. */
+function refreshDark() {
+  for (const d of darkState.values()) if (!d.wc.isDestroyed()) ctx.applyDark?.(d);
+}
+
+module.exports = { init, refreshDark, idFromArgv, open, find, installed, openCount, beginInstall, uninstall, menuItems };
