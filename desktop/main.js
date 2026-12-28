@@ -224,6 +224,7 @@ function start() {
     profile: () => ACTIVE_PROFILE, profileArg: id => `${PROFILE_ARG}${id}`,
     profileLabel: id => (id && id !== ACTIVE_PROFILE ? profiles.list.find(p => p.id === id)?.name || '' : ''),
     launch: id => openSiteApp(id),
+    applyDark: (state, recheck) => applyDark(state, recheck),
   });
   setupSession();
   updateJumpList();
@@ -2467,6 +2468,7 @@ function applyDark(tab, recheck = false) {
 function toggleDarkSites() {
   settings.darkSites = !darkSitesOn();
   tabs.forEach(t => applyDark(t));
+  webapps.refreshDark();
   notifyStylePages();
   saveAll();
 }
@@ -2477,6 +2479,7 @@ function toggleDarkForSite(host) {
   if (list.has(host)) list.delete(host); else list.add(host);
   settings.darkSitesOff = [...list];
   tabs.filter(t => hostOf(t.wc.isDestroyed() ? '' : t.wc.getURL()) === host).forEach(t => applyDark(t));
+  webapps.refreshDark();
   saveAll();
 }
 
