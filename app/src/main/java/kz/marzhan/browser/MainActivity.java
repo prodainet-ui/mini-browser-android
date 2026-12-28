@@ -1265,7 +1265,7 @@ public class MainActivity extends Activity {
 
     @SuppressLint({"SetJavaScriptEnabled", "ClickableViewAccessibility"})
     private WebView createWebView(Tab tab) {
-        WebView wv = new WebView(this);
+        WebView wv = new GlassWebView(this);   // принимает картинки с клавиатуры
         if (tab.incognito && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             ProfileStore.getInstance().getOrCreateProfile(INCOGNITO_PROFILE);
             WebViewCompat.setProfile(wv, INCOGNITO_PROFILE);   // свои cookie, кэш и хранилище

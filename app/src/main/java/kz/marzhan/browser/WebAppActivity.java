@@ -75,7 +75,7 @@ public class WebAppActivity extends Activity {
 
         root = new FrameLayout(this);
         root.setBackgroundColor(bg);
-        web = new WebView(this);
+        web = new GlassWebView(this);   // принимает картинки с клавиатуры
         useProfile(intent.getStringExtra(SiteApps.EXTRA_PROFILE));
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
