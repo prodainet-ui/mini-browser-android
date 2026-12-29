@@ -1265,7 +1265,7 @@ public class MainActivity extends Activity {
 
     @SuppressLint({"SetJavaScriptEnabled", "ClickableViewAccessibility"})
     private WebView createWebView(Tab tab) {
-        WebView wv = new WebView(this);
+        WebView wv = new GlassWebView(this);   // принимает картинки с клавиатуры
         if (tab.incognito && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
             ProfileStore.getInstance().getOrCreateProfile(INCOGNITO_PROFILE);
             WebViewCompat.setProfile(wv, INCOGNITO_PROFILE);   // свои cookie, кэш и хранилище
@@ -1484,7 +1484,7 @@ public class MainActivity extends Activity {
             if (fileCallback != null) fileCallback.onReceiveValue(null);
             fileCallback = callback;
             try {
-                startActivityForResult(params.createIntent(), FILE_CHOOSER_REQUEST);
+                startFileChooser(params);
             } catch (ActivityNotFoundException e) {
                 fileCallback = null;
                 toast("Не найдено приложение для выбора файлов");
@@ -1511,11 +1511,20 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Окно выбора файлов; если подходящего приложения нет — стандартное окно WebView. */
+    private void startFileChooser(WebChromeClient.FileChooserParams params) {
+        try {
+            startActivityForResult(FileChooser.intent(params), FILE_CHOOSER_REQUEST);
+        } catch (ActivityNotFoundException e) {
+            startActivityForResult(params.createIntent(), FILE_CHOOSER_REQUEST);
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == FILE_CHOOSER_REQUEST && fileCallback != null) {
-            fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
+            fileCallback.onReceiveValue(FileChooser.result(resultCode, data));
             fileCallback = null;
         }
     }

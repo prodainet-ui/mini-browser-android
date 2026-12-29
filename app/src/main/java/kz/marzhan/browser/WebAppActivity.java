@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
@@ -11,6 +12,7 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
@@ -49,9 +51,28 @@ public class WebAppActivity extends Activity {
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
 
+    private String darkScript = "";
+
+    /** Светлая или тёмная тема — как выбрано в Glassbrowser («Как в системе», «Светлая», «Тёмная»). */
+    @Override
+    protected void attachBaseContext(Context base) {
+        String theme = Store.theme(base);
+        if ("system".equals(theme)) {
+            super.attachBaseContext(base);
+            return;
+        }
+        Configuration config = new Configuration(base.getResources().getConfiguration());
+        config.uiMode = (config.uiMode & ~Configuration.UI_MODE_NIGHT_MASK)
+                | ("dark".equals(theme) ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
+        super.attachBaseContext(base.createConfigurationContext(config));
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // Цветовая тема браузера (палитра): цвет строки состояния, пока сайт не задал свой
+        int pi = java.util.Arrays.asList(MainActivity.PALETTE_IDS).indexOf(Store.palette(this));
+        if (pi > 0) getTheme().applyStyle(MainActivity.PALETTE_STYLES[pi], true);
         super.onCreate(savedInstanceState);
         Intent intent = getIntent();
         Uri data = intent.getData();
@@ -63,23 +84,24 @@ public class WebAppActivity extends Activity {
         appName = intent.getStringExtra(SiteApps.EXTRA_NAME);
         if (appName == null || appName.isEmpty()) appName = SiteApps.hostOf(startUrl);
         appIcon = SiteApps.savedIcon(this, intent.getStringExtra(SiteApps.EXTRA_ID));
-        updateTaskDescription(Color.WHITE);
 
         store = new Store(this);
         AdBlock.load(this);
         cookieScript = readAsset("start/cookie-reject.js");
+        darkScript = readAsset("start/dark-sites.js");
 
         int bg = dark() ? 0xFF202124 : Color.WHITE;
-        getWindow().setStatusBarColor(bg);
-        getWindow().setNavigationBarColor(bg);
+        int bar = themeColor(R.attr.gbBar, bg);
+        getWindow().setStatusBarColor(themeColor(R.attr.gbStatusBar, bar));
+        getWindow().setNavigationBarColor(themeColor(R.attr.gbNavBar, bar));
+        updateTaskDescription(bar);
 
         root = new FrameLayout(this);
         root.setBackgroundColor(bg);
-        web = new WebView(this);
+        web = new GlassWebView(this);   // принимает картинки с клавиатуры
         useProfile(intent.getStringExtra(SiteApps.EXTRA_PROFILE));
         root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(root);
-        setLightBars(!dark());
 
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -95,6 +117,8 @@ public class WebAppActivity extends Activity {
         s.setUserAgentString(s.getUserAgentString().replace("; wv)", ")").replaceAll("Version/\\d+(\\.\\d+)* ", ""));
         cookieManager().setAcceptThirdPartyCookies(web, true);
         if (dark()) web.setBackgroundColor(bg);
+        // «Затемнять сайты» (Android 13+) — как в браузере
+        if (Build.VERSION.SDK_INT >= 33) s.setAlgorithmicDarkeningAllowed(store.darkenSites());
 
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new Chrome());
@@ -148,11 +172,20 @@ public class WebAppActivity extends Activity {
         super.onBackPressed();
     }
 
+    /** Окно выбора файлов; если подходящего приложения нет — стандартное окно WebView. */
+    private void startFileChooser(WebChromeClient.FileChooserParams params) {
+        try {
+            startActivityForResult(FileChooser.intent(params), FILE_CHOOSER_REQUEST);
+        } catch (ActivityNotFoundException e) {
+            startActivityForResult(params.createIntent(), FILE_CHOOSER_REQUEST);
+        }
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == FILE_CHOOSER_REQUEST && fileCallback != null) {
-            fileCallback.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(resultCode, data));
+            fileCallback.onReceiveValue(FileChooser.result(resultCode, data));
             fileCallback = null;
         }
     }
@@ -174,6 +207,19 @@ public class WebAppActivity extends Activity {
                 : CookieManager.getInstance();
     }
 
+    /** «Тёмные сайты» — как во вкладках браузера (с исключениями для отдельных сайтов). */
+    private void applyDark(WebView view, String url, boolean recheck) {
+        if (darkScript.isEmpty() || store == null || url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return;
+        if (!store.darkPages() || store.darkOff().contains(SiteApps.hostOf(url))) return;
+        view.evaluateJavascript(darkScript + "\n;window.__gbDark(true," + recheck + ");", null);
+    }
+
+    private int themeColor(int attr, int fallback) {
+        TypedValue v = new TypedValue();
+        if (!getTheme().resolveAttribute(attr, v, true)) return fallback;
+        return v.resourceId != 0 ? getColor(v.resourceId) : v.data;
+    }
+
     private boolean dark() {
         return (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
     }
@@ -186,32 +232,7 @@ public class WebAppActivity extends Activity {
         }
     }
 
-    /** Тёмные значки строки состояния на светлом фоне и наоборот. */
-    private void setLightBars(boolean light) {
-        WindowInsetsController c = insets();
-        if (c == null) return;
-        int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-        c.setSystemBarsAppearance(light ? mask : 0, mask);
-    }
 
-    /** Строка состояния цвета сайта (meta name="theme-color"), как у установленных приложений. */
-    private void applyThemeColor(String value) {
-        int color;
-        try {
-            String v = value == null ? "" : value.replace("\"", "").trim();
-            if (!v.matches("#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}")) return;
-            if (v.length() == 4) v = "#" + v.charAt(1) + v.charAt(1) + v.charAt(2) + v.charAt(2) + v.charAt(3) + v.charAt(3);
-            color = Color.parseColor(v);
-        } catch (IllegalArgumentException e) {
-            return;
-        }
-        getWindow().setStatusBarColor(color);
-        double lum = (0.299 * Color.red(color) + 0.587 * Color.green(color) + 0.114 * Color.blue(color)) / 255;
-        WindowInsetsController c = insets();
-        if (c != null) c.setSystemBarsAppearance(lum > 0.6 ? WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS : 0,
-                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS);
-        updateTaskDescription(color);
-    }
 
     @SuppressWarnings("deprecation")
     private void setBarsHidden(boolean hidden) {
@@ -313,12 +334,17 @@ public class WebAppActivity extends Activity {
             return new WebResourceResponse("text/plain", "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
         }
 
+        // Страница начала рисоваться — затемняем сразу, чтобы не мелькала белым
+        @Override
+        public void onPageCommitVisible(WebView view, String url) {
+            applyDark(view, url, false);
+        }
+
         @Override
         public void onPageFinished(WebView view, String url) {
             if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return;
             if (store.cookieReject() && !cookieScript.isEmpty()) view.evaluateJavascript(cookieScript, null);
-            view.evaluateJavascript("(function(){var m=document.querySelector('meta[name=\"theme-color\"]');return m?m.content:'';})()",
-                    WebAppActivity.this::applyThemeColor);
+            applyDark(view, url, true);
         }
     }
 
@@ -328,7 +354,7 @@ public class WebAppActivity extends Activity {
             if (fileCallback != null) fileCallback.onReceiveValue(null);
             fileCallback = callback;
             try {
-                startActivityForResult(params.createIntent(), FILE_CHOOSER_REQUEST);
+                startFileChooser(params);
             } catch (ActivityNotFoundException e) {
                 fileCallback = null;
                 Toast.makeText(WebAppActivity.this, "Не найдено приложение для выбора файлов", Toast.LENGTH_SHORT).show();
