@@ -96,10 +96,27 @@ api.on('pip-none', () => {
   pipTimerUi = setTimeout(() => { b.classList.remove('none'); render(); }, 2500);
 });
 
-// Снимок сохранён: кнопка на пару секунд становится галочкой цвета темы
 let shotTimer = null;
+
+// Снимок всей страницы занимает пару секунд: страница прокручивается до конца,
+// чтобы подгрузились все блоки. Пока идёт снимок, кнопка мигает.
+api.on('shot-busy', () => {
+  const b = $('shot');
+  clearTimeout(shotTimer);
+  b.classList.remove('done');
+  b.classList.add('busy');
+  b.title = 'Снимаю всю страницу…';
+});
+api.on('shot-failed', () => {
+  const b = $('shot');
+  b.classList.remove('busy');
+  b.title = 'Снимок страницы (F8 — видимая часть, Shift+F8 — вся страница)';
+});
+
+// Снимок сохранён: кнопка на пару секунд становится галочкой цвета темы
 api.on('shot-done', info => {
   const b = $('shot');
+  b.classList.remove('busy');
   setIcon(b, 'check');
   b.classList.add('done');
   b.title = 'Снимок сохранён в «Загрузки»' + (info?.copied ? ' и скопирован в буфер обмена' : '')

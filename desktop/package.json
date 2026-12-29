@@ -1,7 +1,7 @@
 {
   "name": "minibrowser",
   "productName": "MiniBrowser",
-  "version": "2.2.2",
+  "version": "2.2.3",
   "description": "Glassbrowser",
   "main": "main.js",
   "author": "Marzhan",
@@ -32,6 +32,7 @@
       "qr-preload.js",
       "webapps.js",
       "external.js",
+      "fullshot.js",
       "install-preload.js",
       "reader/**",
       "ui/**",

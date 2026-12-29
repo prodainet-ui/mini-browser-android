@@ -12,6 +12,7 @@ const cursors = require('./cursors');
 const qr = require('./qr');
 const webapps = require('./webapps');
 const external = require('./external');
+const fullshot = require('./fullshot');
 
 const APP_NAME = 'Glassbrowser';
 // Тестовая версия «в разработке»: номер вида 2.1.0-beta.1. Обычная версия (2.1.0) снимает метку.
@@ -2180,29 +2181,8 @@ function shotFileName(tab) {
   return `Снимок ${stamp}${title ? ' — ' + title : ''}.png`;
 }
 
-// Вся страница: через протокол DevTools снимаем документ во всю высоту прокрутки
-async function captureFullPage(wc) {
-  const dbg = wc.debugger;
-  const attachedHere = !dbg.isAttached();
-  if (attachedHere) dbg.attach('1.3');
-  try {
-    const m = await dbg.sendCommand('Page.getLayoutMetrics');
-    const size = m.cssContentSize || m.contentSize;
-    const view = m.cssLayoutViewport || m.layoutViewport;
-    const dpr = await wc.executeJavaScript('window.devicePixelRatio || 1', true).catch(() => 1);
-    const width = Math.max(1, Math.ceil(Math.max(size.width, view.clientWidth)));
-    const full = Math.max(1, Math.ceil(Math.max(size.height, view.clientHeight)));
-    const height = Math.min(full, Math.floor(SHOT_MAX_PIXELS / dpr));
-    const { data } = await dbg.sendCommand('Page.captureScreenshot', {
-      format: 'png', captureBeyondViewport: true, fromSurface: true,
-      clip: { x: 0, y: 0, width, height, scale: 1 },
-    });
-    return { image: nativeImage.createFromBuffer(Buffer.from(data, 'base64')), cut: height < full };
-  } finally {
-    if (attachedHere) { try { dbg.detach(); } catch { /* уже отключён */ } }
-  }
-}
-
+// Вся страница: перед снимком страница прокручивается до конца, чтобы подгрузились
+// блоки, которые сайт рисует только при прокрутке (см. fullshot.js)
 async function takeScreenshot(fullPage = false, tab = activeTab()) {
   if (!canShoot(tab) || shotBusy) return;
   shotBusy = true;
@@ -2210,7 +2190,9 @@ async function takeScreenshot(fullPage = false, tab = activeTab()) {
     let image = null;
     let cut = false;
     if (fullPage) {
-      try { ({ image, cut } = await captureFullPage(tab.wc)); } catch { image = null; }
+      chromeSend('shot-busy');
+      try { ({ image, cut } = await fullshot.captureFullPage(tab.wc, SHOT_MAX_PIXELS)); } catch { image = null; }
+      if (tab.wc.isDestroyed()) throw new Error('вкладка закрыта');
     }
     if (!image || image.isEmpty()) image = await tab.wc.capturePage();   // видимая часть или запасной вариант
     if (!image || image.isEmpty()) throw new Error('пустой снимок');
@@ -2232,6 +2214,7 @@ async function takeScreenshot(fullPage = false, tab = activeTab()) {
     chromeSend('shot-done', { cut, copied });
     sendState();
   } catch (err) {
+    chromeSend('shot-failed');
     dialog.showMessageBox(win, {
       type: 'warning', title: APP_NAME, message: 'Не удалось сделать снимок страницы.',
       detail: String(err?.message || err).slice(0, 300),
