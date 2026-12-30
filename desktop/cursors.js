@@ -204,6 +204,9 @@ a:any-link, a:any-link *, button, button *, summary, select, [role="button"], [r
 input[type="checkbox"], input[type="radio"], input[type="file"], input[type="range"],
 input[type="color"], label[for] { cursor: ${hand}; }
 :disabled, :disabled * { cursor: ${arrow}; }
+[data-gb-cur="hand"] { cursor: ${hand} !important; }
+[data-gb-cur="arrow"] { cursor: ${arrow} !important; }
+[data-gb-cur="text"] { cursor: ${text} !important; }
 `;
 }
 
