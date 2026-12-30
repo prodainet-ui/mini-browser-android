@@ -102,6 +102,8 @@ public class MainActivity extends Activity {
     static final String START_URL = "file:///android_asset/start/start.html";
     static final String SEARCH = "https://www.google.com/search?q=";
     static final int FILE_CHOOSER_REQUEST = 1;
+    static final int EXPORT_PROFILES_REQUEST = 2;
+    static final int IMPORT_PROFILES_REQUEST = 3;
 
     static final class Tab {
         WebView view;
@@ -1527,6 +1529,13 @@ public class MainActivity extends Activity {
             fileCallback.onReceiveValue(FileChooser.result(resultCode, data));
             fileCallback = null;
         }
+        Uri uri = resultCode == RESULT_OK && data != null ? data.getData() : null;
+        if (requestCode == EXPORT_PROFILES_REQUEST) {
+            if (uri != null) writeProfiles(uri);
+            exportText = null;
+        } else if (requestCode == IMPORT_PROFILES_REQUEST && uri != null) {
+            readProfiles(uri);
+        }
     }
 
     private void exitFullscreen() {
@@ -2352,8 +2361,8 @@ public class MainActivity extends Activity {
 
     private android.widget.GridLayout.LayoutParams pickerCell() {
         android.widget.GridLayout.LayoutParams lp = new android.widget.GridLayout.LayoutParams(
-                android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f),
-                android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED));
+                android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED),        // строка
+                android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f));   // столбец: делит ширину поровну
         lp.width = 0;
         lp.setMargins(dp(6), dp(6), dp(6), dp(6));
         return lp;
@@ -2480,6 +2489,7 @@ public class MainActivity extends Activity {
         AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Профили").setView(scroll)
                 .setNegativeButton("Закрыть", null);
         if (list.size() < Profiles.MAX) b.setPositiveButton("Новый профиль", (d, w) -> editProfile(null));
+        if (!picking) b.setNeutralButton("Импорт и экспорт", (d, w) -> showProfileTransfer());
         dialog[0] = b.show();
     }
 
@@ -2592,6 +2602,162 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Отмена", null)
                 .show();
+    }
+
+    // ───── Импорт и экспорт профилей ─────
+
+    /** Готовый файл, пока пользователь выбирает, куда его сохранить. */
+    private String exportText;
+
+    private void showProfileTransfer() {
+        new AlertDialog.Builder(this).setTitle("Импорт и экспорт")
+                .setItems(new String[]{"Экспорт профилей в файл", "Импорт профилей из файла"}, (d, which) -> {
+                    if (which == 0) showExportProfiles();
+                    else pickImportFile();
+                })
+                .setNegativeButton("Закрыть", null)
+                .show();
+    }
+
+    private void showExportProfiles() {
+        List<Profiles.Profile> list = Profiles.list(this);
+        String currentId = Profiles.current(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(4), dp(16), dp(4));
+        List<CheckBox> checks = new ArrayList<>();
+        for (Profiles.Profile p : list) {
+            CheckBox c = transferCheck(p.name, p.id.equals(currentId));
+            checks.add(c);
+            box.addView(c);
+        }
+        View line = new View(this);
+        line.setBackgroundColor((getColor(R.color.muted) & 0x00FFFFFF) | 0x55000000);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1));
+        llp.setMargins(dp(8), dp(8), dp(8), dp(8));
+        box.addView(line, llp);
+        CheckBox history = transferCheck("Добавить историю", false);
+        box.addView(history);
+        TextView note = new TextView(this);
+        note.setText("Сохранятся имя, цвет, закладки и панель инструментов. Входы на сайты, пароли и вкладки не сохраняются. "
+                + "Файл не зашифрован: его сможет прочитать любой, у кого он окажется.");
+        note.setTextSize(12);
+        note.setTextColor(getColor(R.color.muted));
+        note.setPadding(dp(8), dp(8), dp(8), dp(8));
+        box.addView(note);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        AlertDialog d = new AlertDialog.Builder(this).setTitle("Какие профили сохранить?").setView(scroll)
+                .setPositiveButton("Сохранить", null)
+                .setNegativeButton("Отмена", null)
+                .show();
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            List<Profiles.Profile> chosen = new ArrayList<>();
+            for (int i = 0; i < list.size(); i++) if (checks.get(i).isChecked()) chosen.add(list.get(i));
+            if (chosen.isEmpty()) { toast("Выберите хотя бы один профиль"); return; }
+            d.dismiss();
+            saveState();   // последние закладки и история открытого профиля
+            try {
+                exportText = ProfileBackup.export(this, chosen, history.isChecked());
+                String day = new SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(new Date());
+                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("application/json")
+                        .putExtra(Intent.EXTRA_TITLE, "Glassbrowser-profiles-" + day + ".json"), EXPORT_PROFILES_REQUEST);
+            } catch (org.json.JSONException e) {
+                exportText = null;
+                toast("Не удалось сохранить профили");
+            } catch (ActivityNotFoundException e) {
+                exportText = null;
+                toast("Не найдено приложение для выбора файлов");
+            }
+        });
+    }
+
+    private CheckBox transferCheck(String label, boolean checked) {
+        CheckBox c = new CheckBox(this);
+        c.setText(label);
+        c.setTextColor(getColor(R.color.text));
+        c.setButtonTintList(ColorStateList.valueOf(themeColor(R.attr.gbAccent)));
+        c.setChecked(checked);
+        c.setPadding(dp(8), dp(8), dp(8), dp(8));
+        return c;
+    }
+
+    private void writeProfiles(Uri uri) {
+        try {
+            if (exportText == null) throw new java.io.IOException("no data");   // Android закрыл браузер, пока выбирали папку
+            try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                if (out == null) throw new java.io.IOException("no stream");
+                out.write(exportText.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            toast("Профили сохранены в файл");
+        } catch (Exception e) {
+            try {
+                android.provider.DocumentsContract.deleteDocument(getContentResolver(), uri);   // не оставляем пустой файл
+            } catch (Exception ignored) { }
+            toast("Не удалось сохранить профили. Попробуйте ещё раз");
+        }
+    }
+
+    private void pickImportFile() {
+        try {
+            // тип любой: многие приложения отдают .json как обычный файл
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), IMPORT_PROFILES_REQUEST);
+        } catch (ActivityNotFoundException e) {
+            toast("Не найдено приложение для выбора файлов");
+        }
+    }
+
+    private void readProfiles(Uri uri) {
+        List<JSONObject> found;
+        try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) throw new java.io.IOException("no stream");
+            found = ProfileBackup.parse(ProfileBackup.read(in));
+        } catch (Exception e) {
+            new AlertDialog.Builder(this).setTitle("Не удалось открыть файл")
+                    .setMessage("Нужен файл .json, который сохранил Glassbrowser через «Экспорт профилей».")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
+        int free = Profiles.MAX - Profiles.list(this).size();
+        if (free <= 0) { toast("Больше профилей добавить нельзя"); return; }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(4), dp(16), dp(4));
+        List<CheckBox> checks = new ArrayList<>();
+        for (int i = 0; i < found.size() && i < 100; i++) {
+            JSONObject p = found.get(i);
+            CheckBox c = transferCheck(p.optString("name") + " · закладок: " + p.optJSONArray("bookmarks").length()
+                    + ", история: " + p.optJSONArray("history").length(), i < free);
+            checks.add(c);
+            box.addView(c);
+        }
+        TextView note = new TextView(this);
+        note.setText("Профили добавятся как новые, ваши останутся без изменений. На сайты нужно будет войти заново.");
+        note.setTextSize(12);
+        note.setTextColor(getColor(R.color.muted));
+        note.setPadding(dp(8), dp(8), dp(8), dp(8));
+        box.addView(note);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(box);
+        AlertDialog d = new AlertDialog.Builder(this).setTitle("Какие профили добавить?").setView(scroll)
+                .setPositiveButton("Добавить", null)
+                .setNegativeButton("Отмена", null)
+                .show();
+        d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            int count = 0;
+            for (CheckBox c : checks) if (c.isChecked()) count++;
+            if (count == 0) { toast("Выберите хотя бы один профиль"); return; }
+            if (count > free) { toast("Можно добавить ещё профилей: " + free); return; }
+            d.dismiss();
+            int added = 0;
+            for (int i = 0; i < checks.size(); i++)
+                if (checks.get(i).isChecked() && ProfileBackup.create(this, found.get(i)) != null) added++;
+            toast("Добавлено профилей: " + added);
+            showProfiles();
+        });
     }
 
     /** Открывает другой профиль: сохраняет вкладки этого и пересоздаёт окно. */
