@@ -123,7 +123,11 @@ final class Profiles {
 
     /** Имя файла настроек для открытого профиля: у основного — прежнее. */
     static String prefsName(Context c, String base) {
-        String id = current(c);
+        return prefsNameFor(current(c), base);
+    }
+
+    /** Имя файла настроек для профиля с этим id. */
+    static String prefsNameFor(String id, String base) {
         return DEFAULT.equals(id) ? base : base + "_p_" + id;
     }
 
