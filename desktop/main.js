@@ -13,6 +13,7 @@ const qr = require('./qr');
 const webapps = require('./webapps');
 const external = require('./external');
 const fullshot = require('./fullshot');
+const homoglyph = require('./homoglyph');
 
 const APP_NAME = 'Glassbrowser';
 // Тестовая версия «в разработке»: номер вида 2.1.0-beta.1. Обычная версия (2.1.0) снимает метку.
@@ -50,7 +51,9 @@ const SEARCH = 'https://www.google.com/search?q=';
 const CHROME_HEIGHT = 112;   // полоса вкладок 38 + адресная строка 44 + закладки 30
 const BOOKMARKS_HEIGHT = 30;
 const FIND_HEIGHT = 40;
-const NOTICE_HEIGHT = 40;   // полоса «Google не пускает в аккаунт из этого браузера»
+const NOTICE_HEIGHT = 40;   // полоса «Google не пускает в аккаунт из этого браузера» и полоса о поддельном адресе
+const spoofHidden = new Set();   // сайты, где предупреждение о поддельном адресе скрыли (до закрытия браузера)
+let spoofShown = false;
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5];
 
 // Убираем «Electron» из User-Agent — некоторые сайты иначе считают браузер устаревшим.
@@ -1188,7 +1191,7 @@ function layout() {
   if (!win) return;
   const { width, height } = win.getContentBounds();
   const top = fullscreen ? 0 : CHROME_HEIGHT - (toolbar.bookmarksBar ? 0 : BOOKMARKS_HEIGHT) + (findOpen ? FIND_HEIGHT : 0)
-    + (activeTab()?.googleBlock ? NOTICE_HEIGHT : 0);
+    + (activeTab()?.googleBlock ? NOTICE_HEIGHT : 0) + (spoofWarning(activeTab()) ? NOTICE_HEIGHT : 0);
   const h = Math.max(0, height - top);
   chrome.setVisible(!fullscreen);
   chrome.setBounds({ x: 0, y: 0, width, height: top });
@@ -1425,6 +1428,10 @@ function sendState() {
   const total = active.reduce((s, d) => s + (d.total || 0), 0);
   const received = active.reduce((s, d) => s + (d.received || 0), 0);
 
+  // Полоса о поддельном адресе появилась или пропала — страница сдвигается
+  const spoof = spoofWarning(t);
+  if (!!spoof !== spoofShown) { spoofShown = !!spoof; layout(); }
+
   notifySplitPickers();
   notifyDownloadsPages();
   chromeSend('state', {
@@ -1446,6 +1453,7 @@ function sendState() {
     translatable: !!t && canTranslate(t) && (isTranslatedUrl(t.wc.getURL()) || foreignLang(t.pageLang)),
     muted: !!t && !t.wc.isDestroyed() && t.wc.isAudioMuted(),
     googleBlock: !!t?.googleBlock,
+    spoof: spoof ? { unicode: spoof.unicode, text: homoglyph.describe(spoof), marks: spoof.marks } : null,
     activeId,
     url,
     secure: url.startsWith('https://'),
@@ -1506,6 +1514,32 @@ function zoom(tab, step) {
   if (step < 0) next = [...ZOOM_STEPS].reverse().find(z => z < cur - 0.001) ?? ZOOM_STEPS[0];
   tab.wc.setZoomFactor(next);
   sendState();
+}
+
+// ───────────────────────────── Адрес с буквами-двойниками ─────────────────────────────
+// «gооgle.com» с русскими «о» выглядит как google.com. Если в одной части адреса смешаны алфавиты
+// (или имя целиком из русских двойников латинских букв), над страницей появляется полоса-предупреждение.
+// Адресная строка и так показывает такой адрес в виде xn--…, как его видит Chromium. Правила — в homoglyph.js.
+
+function spoofWarning(tab) {
+  if (!tab) return null;
+  const w = homoglyph.checkUrl(displayUrl(tab));
+  return w && !spoofHidden.has(w.host) ? w : null;
+}
+
+function hideSpoof() {
+  const w = spoofWarning(activeTab());
+  if (!w) return;
+  spoofHidden.add(w.host);
+  sendState();
+}
+
+/** «Уйти»: назад, а если некуда — на домашнюю страницу. */
+function leaveSpoof() {
+  const t = activeTab();
+  if (!t) return;
+  if (!t.pendingUrl && canGoBack(t.wc)) t.wc.navigationHistory.goBack();
+  else navigateActive(HOME);
 }
 
 // ───────────────────────────── Открыть в другом браузере ─────────────────────────────
@@ -2925,6 +2959,8 @@ const commands = {
   toolbarMenu: (x, y) => popup(toolbarMenuItems(), x, y),
   openElsewhere: () => openElsewhere(activeTab()),
   hideGoogleBlock: () => setGoogleBlock(activeTab(), false),
+  hideSpoof: () => hideSpoof(),
+  leaveSpoof: () => leaveSpoof(),
 
   openBookmark: (i, inNewTab) => {
     const b = bookmarks[i];
