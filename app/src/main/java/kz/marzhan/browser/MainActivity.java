@@ -167,6 +167,8 @@ public class MainActivity extends Activity {
     private ImageButton backBtn, forwardBtn, reloadBtn, readerBtn, splitBtn, translateBtn;
     private View findBar;
     private View googleBar;     // «Google не пускает в аккаунт» + «Открыть в другом браузере»
+    private SpoofBar spoofBar;  // «Возможно, поддельный сайт»: буквы-двойники в адресе
+    private final java.util.Set<String> spoofHidden = new java.util.HashSet<>();   // где предупреждение скрыли (до закрытия)
     private EditText findInput;
     private TextView findCount;
 
@@ -473,6 +475,13 @@ public class MainActivity extends Activity {
         View webFrame = (View) webContainer.getParent();
         ViewGroup webParent = (ViewGroup) webFrame.getParent();
         webParent.addView(googleBar, webParent.indexOfChild(webFrame),
+                new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        spoofBar = new SpoofBar(this, themeColor(R.attr.gbBar), themeColor(R.attr.gbText), this::leaveSpoof, () -> {
+            Homoglyph.Warning w = current == null ? null : Homoglyph.checkUrl(displayUrl(current));
+            if (w != null) spoofHidden.add(w.host);
+            updateSpoofBar();
+        });
+        webParent.addView(spoofBar.view, webParent.indexOfChild(webFrame),
                 new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         applyToolbar();
 
@@ -1709,6 +1718,7 @@ public class MainActivity extends Activity {
         updateProgress();
         updateTabCount();
         updateGoogleBar();
+        updateSpoofBar();
     }
 
     private void updateProgress() {
@@ -2104,6 +2114,22 @@ public class MainActivity extends Activity {
     private void updateGoogleBar() {
         if (googleBar == null) return;
         googleBar.setVisibility(current != null && current.googleBlock && current.pendingUrl == null ? View.VISIBLE : View.GONE);
+    }
+
+    // ───── Адрес с буквами-двойниками («gооgle.com» с русскими «о»): полоса-предупреждение над страницей. ─────
+    // ───── Адресная строка и так показывает такой адрес в виде xn--…, как его отдаёт WebView. ─────
+
+    private void updateSpoofBar() {
+        if (spoofBar == null) return;
+        Homoglyph.Warning w = current == null ? null : Homoglyph.checkUrl(displayUrl(current));
+        spoofBar.show(w != null && !spoofHidden.contains(w.host) ? w : null);
+    }
+
+    /** «Уйти»: назад, а если некуда — на стартовую страницу. */
+    private void leaveSpoof() {
+        if (current == null) return;
+        if (current.pendingUrl == null && current.view.canGoBack()) current.view.goBack();
+        else load(current, START_URL);
     }
 
     /** Со страницы отказа Google — сайт, куда шли; иначе — открытая страница. */

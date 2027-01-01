@@ -155,6 +155,8 @@ function render() {
   const siteIcon = !state.url ? 'search' : state.secure ? 'lock' : 'info';
   if (site.dataset.icon !== siteIcon) setIcon(site, siteIcon);
   site.title = siteIcon === 'lock' ? 'Подключение защищено' : siteIcon === 'info' ? 'Подключение не защищено' : '';
+  site.classList.toggle('spoof', !!state.spoof);
+  if (state.spoof) site.title = 'Возможно, поддельный сайт: в адресе буквы-двойники';
 
   const reader = $('reader');
   reader.hidden = !state.readerable;
@@ -167,6 +169,7 @@ function render() {
   speak.title = state.speaking ? 'Остановить чтение вслух (Ctrl+Shift+U)' : 'Читать вслух (Ctrl+Shift+U)';
 
   $('noticebar').hidden = !state.googleBlock;
+  renderSpoof(state.spoof);
 
   const tr = $('translate');
   tr.hidden = !state.translatable;
@@ -524,6 +527,27 @@ $('find-prev').addEventListener('click', () => findInput.value && api.send('find
 $('find-close').addEventListener('click', () => api.send('findClose'));
 $('notice-open').addEventListener('click', () => api.send('openElsewhere'));
 $('notice-close').addEventListener('click', () => api.send('hideGoogleBlock'));
+$('spoof-leave').addEventListener('click', () => api.send('leaveSpoof'));
+$('spoof-close').addEventListener('click', () => api.send('hideSpoof'));
+
+// Полоса о поддельном адресе: имя сайта обычными буквами, буквы чужого алфавита выделены
+let spoofKey = '';
+function renderSpoof(sp) {
+  $('spoofbar').hidden = !sp;
+  const key = sp ? sp.unicode + '|' + sp.text : '';
+  if (key === spoofKey) return;
+  spoofKey = key;
+  const host = $('spoof-host');
+  host.textContent = '';
+  if (!sp) return;
+  const marks = new Set(sp.marks || []);
+  [...sp.unicode].forEach((ch, i) => {
+    if (marks.has(i)) { const m = document.createElement('mark'); m.textContent = ch; host.append(m); }
+    else host.append(ch);
+  });
+  $('spoof-why').textContent = sp.text;
+  $('spoof-text').title = `${sp.unicode} — ${sp.text}`;
+}
 
 renderBookmarks();
 

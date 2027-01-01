@@ -1,13 +1,14 @@
 {
   "name": "minibrowser",
   "productName": "MiniBrowser",
-  "version": "2.2.3",
+  "version": "2.2.4",
   "description": "Glassbrowser",
   "main": "main.js",
   "author": "Marzhan",
   "license": "MIT",
   "scripts": {
     "start": "electron .",
+    "test": "node --test \"test/**/*.test.js\"",
     "dist": "electron-builder --win nsis --x64 --publish never"
   },
   "devDependencies": {
@@ -33,6 +34,7 @@
       "webapps.js",
       "external.js",
       "fullshot.js",
+      "homoglyph.js",
       "install-preload.js",
       "reader/**",
       "ui/**",

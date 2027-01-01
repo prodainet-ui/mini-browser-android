@@ -15,3 +15,26 @@
 #notice-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #notice-text b { font-weight: 600; }
 body.glass #noticebar { background: color-mix(in srgb, var(--accent) 12%, var(--glass-bar)); border-bottom-color: var(--glass-line); }
+
+/* ─── Полоса «Возможно, поддельный сайт» (буквы-двойники в адресе): 40px ─── */
+#spoofbar {
+  --warn: #d93025;
+  height: 40px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--warn) 12%, var(--bar));
+  color: var(--text);
+}
+@media (prefers-color-scheme: dark) { #spoofbar { --warn: #f28b82; } }
+#spoofbar[hidden] { display: none; }
+#spoofbar .site { color: var(--warn); flex: none; }
+#spoof-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#spoof-text b { font-weight: 600; }
+#spoof-host mark { background: color-mix(in srgb, var(--warn) 28%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+body.glass #spoofbar { background: color-mix(in srgb, var(--warn) 14%, var(--glass-bar)); border-bottom-color: var(--glass-line); }
+#site-icon.spoof { color: #d93025; }
+@media (prefers-color-scheme: dark) { #site-icon.spoof { color: #f28b82; } }
